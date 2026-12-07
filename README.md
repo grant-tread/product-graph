@@ -13,12 +13,6 @@
    ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝     ╚═╝  ╚═╝
 
   many shops, one schema.org product graph. zero dependencies.
-
-  shop-a.html ──┐
-  shop-b.html ──┼──> capture ──> merge ──> sqlite ──> mcp ──┬── search_products
-  shop-c.html ──┘                                           ├── get_product
-                                                            ├── compare_offers
-                                                            └── price_history
 ```
 
 # product-graph
