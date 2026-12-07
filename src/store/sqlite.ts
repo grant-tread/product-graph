@@ -101,7 +101,10 @@ export function openStore(path: string): GraphStore {
       return row ? toNode(row) : null;
     },
     findNodes(q: FindQuery) {
-      const limit = Math.min(MAX_LIMIT, Math.max(1, Math.trunc(q.limit ?? DEFAULT_LIMIT) || DEFAULT_LIMIT));
+      if (q.limit !== undefined && !Number.isFinite(q.limit)) {
+        throw new ValidationError('limit: must be a finite number');
+      }
+      const limit = Math.min(MAX_LIMIT, Math.max(1, Math.trunc(q.limit ?? DEFAULT_LIMIT)));
       const text = q.text === undefined || q.text === '' ? null : escapeLike(q.text);
       return (findStmt.all(q.type ?? null, text, limit) as unknown as NodeRow[]).map(toNode);
     },

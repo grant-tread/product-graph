@@ -154,6 +154,23 @@ test('findNodes: case-insensitive, literal %, ordering, limit, edges', () => {
   s.close();
 });
 
+test('findNodes limit: default 20, clamped to 1..100, non-finite rejected', () => {
+  const s = openStore(':memory:');
+  for (let i = 0; i < 120; i++) {
+    s.merge(single(`product:sku:a:${String(i).padStart(3, '0')}`, 'Product', `Item ${i}`, T1));
+  }
+  const n = (limit?: number): number => s.findNodes(limit === undefined ? {} : { limit }).length;
+  assert.equal(n(), 20);
+  assert.equal(n(0), 1);
+  assert.equal(n(0.5), 1);
+  assert.equal(n(-5), 1);
+  assert.equal(n(7.9), 7);
+  assert.equal(n(500), 100);
+  assert.throws(() => s.findNodes({ limit: NaN }), ValidationError);
+  assert.throws(() => s.findNodes({ limit: Infinity }), ValidationError);
+  s.close();
+});
+
 test('data survives close and reopen of a file', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pg-store-'));
   const file = path.join(dir, 'p.db');
