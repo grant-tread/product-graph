@@ -1,5 +1,5 @@
 import type { GraphReader } from '../types.ts';
-import { getProduct, searchProducts, priceHistory } from '../query.ts';
+import { getProduct, searchProductsWithin, priceHistory } from '../query.ts';
 import { compareOffers } from '../compare.ts';
 import { ValidationError } from '../validate.ts';
 
@@ -20,7 +20,8 @@ const TOOLS = [
   },
   {
     name: 'search_products',
-    description: 'Search products by name text. Returns schema.org products; use their ids with the other tools.',
+    description:
+      'Search products by name text. Returns {products, truncated}: products are schema.org products (use their ids with the other tools); truncated: true means the search stopped at its read budget, so narrow the query or lower limit.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -80,7 +81,8 @@ function callTool(reader: GraphReader, name: string, rawArgs: unknown): object {
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 100) {
       return toolError('limit must be an integer 1..100');
     }
-    return textResult(JSON.stringify(searchProducts(reader, query, limit)));
+    const { products, truncated } = searchProductsWithin(reader, query, limit);
+    return textResult(JSON.stringify({ products, truncated }));
   }
   const bad = checkKeys(args, ['productId']);
   if (bad) return toolError(bad);
@@ -120,7 +122,7 @@ export function handleMessage(reader: GraphReader, msg: unknown): object | null 
         return ok(id, {
           protocolVersion,
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'product-graph', version: '0.5.0' },
+          serverInfo: { name: 'product-graph', version: '0.6.0' },
           instructions: 'Read-only product graph; product ids come from search_products; compare_offers lists shop prices.',
         });
       }
