@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readdirSync, rmSync } from 'node:fs';
+import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
@@ -25,11 +26,18 @@ function capture(dir: string, shots: readonly Shot[], base: Record<string, unkno
   });
 }
 
-const tmp = (prefix: string): string => mkdtempSync(join(tmpdir(), prefix));
+type After = { after: (fn: () => void) => void };
+
+/** A temp dir removed when the test ends. */
+function tmp(t: After, prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => { rmSync(dir, { recursive: true, force: true }); });
+  return dir;
+}
 
 interface Running { port: number; exited: Promise<number | null>; child: ChildProcess }
 
-function start(t: { after: (fn: () => void) => void }, db: string, token: string): Promise<Running> {
+function start(t: After, db: string, token: string): Promise<Running> {
   const child = spawn('node', [CLI, 'mcp-http', '--db', db, '--port', '0'], {
     env: { ...process.env, PRODUCT_GRAPH_HTTP_TOKEN: token }, stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -54,40 +62,63 @@ const rpc = (port: number, body: object, token?: string) =>
   });
 const ping = { jsonrpc: '2.0', id: 1, method: 'ping' };
 
-function dbWith(shots: readonly Shot[], base: Record<string, unknown>): string {
-  const dir = tmp('pg-hard-');
+function dbWith(t: After, shots: readonly Shot[], base: Record<string, unknown>): string {
+  const dir = tmp(t, 'pg-hard-');
   const db = join(dir, 'p.db');
   cli('merge', ...capture(dir, shots, base), '--db', db);
   return db;
 }
 
+/** node:http so the Connection header of the reply is visible. */
+function post(port: number, token?: string): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, path: '/mcp', method: 'POST', agent: false,
+      headers: { connection: 'keep-alive', 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) } }, (res) => {
+      let body = '';
+      res.on('data', (d: Buffer) => { body += d; });
+      res.on('end', () => resolve({ status: res.statusCode!, headers: res.headers, body }));
+    });
+    req.on('error', reject);
+    req.end(JSON.stringify(ping));
+  });
+}
+
 const SHOT = { name: 'Lamp', at: '2026-11-01T10:00:00.000Z' };
+const GTIN = { gtin13: '4006381333931' };
+const WRONG = 'wrong-token-wrong-token-wrong-token-1';
+const messageOf = async (r: Response): Promise<string> => ((await r.json()) as { error: { message: string } }).error.message;
 
 test('the 301st request in a window gets 429 with Retry-After', async (t) => {
-  const s = await start(t, dbWith([SHOT], { gtin13: '4006381333931' }), TOKEN);
+  const s = await start(t, dbWith(t, [SHOT], GTIN), TOKEN);
   for (let i = 0; i < 300; i++) assert.equal((await rpc(s.port, ping, TOKEN)).status, 200, `request ${i + 1}`);
   const r = await rpc(s.port, ping, TOKEN);
   assert.equal(r.status, 429);
   assert.match(r.headers.get('retry-after') ?? '', /^\d+$/);
   const wait = Number(r.headers.get('retry-after'));
-  assert.ok(wait >= 1 && wait <= 60, `Retry-After ${wait}`);
-  assert.equal(((await r.json()) as { error: { message: string } }).error.message, 'too many requests');
+  assert.ok(wait >= 50 && wait <= 60, `Retry-After ${wait}`); // the burst takes far less than 10 s
+  assert.equal(await messageOf(r), 'too many requests');
 });
 
 test('ten wrong tokens, then even the right token is blocked', async (t) => {
-  const s = await start(t, dbWith([SHOT], { gtin13: '4006381333931' }), TOKEN);
+  const s = await start(t, dbWith(t, [SHOT], GTIN), TOKEN);
+  // Requests without an Authorization header are not guesses: they never feed the block.
+  for (let i = 0; i < 10; i++) assert.equal((await post(s.port)).status, 401);
+  assert.equal((await post(s.port, TOKEN)).status, 200);
   for (let i = 0; i < 10; i++) {
-    const r = await rpc(s.port, ping, 'wrong-token-wrong-token-wrong-token-1');
+    const r = await rpc(s.port, ping, WRONG);
     assert.equal(r.status, 401);
     await r.text();
   }
-  const r = await rpc(s.port, ping, TOKEN);
+  const r = await post(s.port, TOKEN);
   assert.equal(r.status, 429);
-  assert.equal(((await r.json()) as { error: { message: string } }).error.message, 'too many failed authentication attempts');
+  assert.equal((JSON.parse(r.body) as { error: { message: string } }).error.message, 'too many failed authentication attempts');
+  const wait = Number(r.headers['retry-after']);
+  assert.ok(wait >= 55 && wait <= 60, `Retry-After ${r.headers['retry-after']}`);
+  assert.equal(r.headers.connection, 'close');
 });
 
 test('search_products over HTTP returns {products, truncated: false}', async (t) => {
-  const s = await start(t, dbWith([SHOT], { gtin13: '4006381333931' }), TOKEN);
+  const s = await start(t, dbWith(t, [SHOT], GTIN), TOKEN);
   const r = await rpc(s.port, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_products', arguments: { query: 'lamp' } } }, TOKEN);
   assert.equal(r.status, 200);
   const text = ((await r.json()) as { result: { content: { text: string }[] } }).result.content[0]!.text;
@@ -96,31 +127,44 @@ test('search_products over HTTP returns {products, truncated: false}', async (t)
   assert.equal(out.products.length, 1);
 });
 
-test('two listings with brand Acme and MPN "N/A" stay two products', () => {
+test('two listings with brand Acme and MPN "N/A" stay two products and make no mpn id', (t) => {
   const db = dbWith(
+    t,
     [{ name: 'Widget one', at: '2026-11-01T10:00:00.000Z' }, { name: 'Widget two', at: '2026-11-02T10:00:00.000Z' }],
     { brand: 'Acme', mpn: 'N/A' },
   );
-  const found = JSON.parse(cli('search', 'widget', '--db', db)) as unknown[];
-  assert.equal(found.length, 2);
+  assert.equal((JSON.parse(cli('search', 'widget', '--db', db)) as unknown[]).length, 2);
+  assert.equal(JSON.parse(cli('get', 'product:mpn:acme:n-a', '--db', db)), null);
+  // With a GTIN, a junk-mpn alias link would make that mpn id resolve to the GTIN product.
+  const single = dbWith(t, [{ name: 'Widget one', at: '2026-11-01T10:00:00.000Z' }], { brand: 'Acme', mpn: 'N/A', ...GTIN });
+  assert.equal(JSON.parse(cli('get', 'product:mpn:acme:n-a', '--db', single)), null);
 });
 
-test('the same three graphs merged in two orders give the same product', () => {
-  const dir = tmp('pg-hard-order-');
-  const base = { gtin13: '4006381333931' };
-  const shots: Shot[] = [
+/** Merges the graphs of `shots` in the two given orders into two databases and returns both `get` results. */
+function mergedBothWays(t: After, shots: readonly Shot[], orders: readonly [readonly number[], readonly number[]]): [unknown, unknown] {
+  const dir = tmp(t, 'pg-hard-order-');
+  const graphs = capture(dir, shots, GTIN);
+  return orders.map((order, i) => {
+    const db = join(dir, `${i}.db`);
+    cli('merge', ...order.map((k) => graphs[k]!), '--db', db);
+    return JSON.parse(cli('get', 'product:gtin:04006381333931', '--db', db));
+  }) as [unknown, unknown];
+}
+
+test('the same three graphs merged in two orders give the same product', (t) => {
+  const [one, two] = mergedBothWays(t, [
     { name: 'name-a', extra: { description: 'x' }, at: '2026-11-01T10:00:00.000Z' },
     { name: 'name-b', at: '2026-11-03T10:00:00.000Z' },
     { name: 'name-c', extra: { description: 'y' }, at: '2026-11-02T10:00:00.000Z' },
-  ];
-  const [a, b, c] = capture(dir, shots, base) as [string, string, string];
-  const dbOne = join(dir, 'one.db');
-  const dbTwo = join(dir, 'two.db');
-  cli('merge', a, b, c, '--db', dbOne);
-  cli('merge', a, c, b, '--db', dbTwo);
-  const one = JSON.parse(cli('get', 'product:gtin:04006381333931', '--db', dbOne)) as { name: string; description?: string };
-  const two = JSON.parse(cli('get', 'product:gtin:04006381333931', '--db', dbTwo));
+  ], [[0, 1, 2], [0, 2, 1]]);
   assert.deepEqual(one, two);
-  assert.equal(one.name, 'name-b'); // greatest capture time wins per key
-  assert.equal(one.description, 'y');
+  assert.equal((one as { name: string }).name, 'name-b'); // greatest capture time wins per key
+  assert.equal((one as { description: string }).description, 'y');
+});
+
+test('equal capture times: the greater value wins in either merge order', (t) => {
+  const at = '2026-11-01T10:00:00.000Z';
+  const [one, two] = mergedBothWays(t, [{ name: 'aaa', at }, { name: 'bbb', at }], [[0, 1], [1, 0]]);
+  assert.deepEqual(one, two);
+  assert.equal((one as { name: string }).name, 'bbb');
 });

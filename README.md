@@ -122,24 +122,26 @@ code -32000, so the fallback works. An unsupported `MCP-Protocol-Version` stays 
 | `PRODUCT_GRAPH_HTTP_PORT` | `3920` | port (`--port` wins; 0 picks one) |
 | `PRODUCT_GRAPH_HTTP_ORIGINS` | unset | comma-separated extra allowed Origins |
 
-The token comes from the environment only, never a flag. Status codes, first failing rule wins:
+The token comes from the environment only, never a flag. Status codes, in the order the server checks them (first failing rule wins; the 429 `too many requests` is decided after the body is read):
 
 | Status | When |
 | --- | --- |
-| 403 | on a loopback bind, `Host` is not exactly `localhost`, `127.0.0.1`, `[::1]` or the bound address itself when `--host` is an IP literal, with a port equal to `--port` (any port when `--port 0`), or is missing or duplicated (`host not allowed`); `Origin` not allowed |
+| 429 | `too many failed authentication attempts`: the address is in its 60 s block after 10 wrong tokens (closes the connection; `Retry-After`) |
+| 431 | 64 or more raw header lines (`too many headers`); Node drops lines past its limit of 64, so exactly 64 legitimate headers also get 431 (closes the connection) |
+| 403 | on a loopback bind, `Host` is not exactly `localhost`, `127.0.0.1`, `[::1]` or the bound host itself when it is an IP literal (`--host` or `PRODUCT_GRAPH_HTTP_HOST`), with a port equal to `--port` (any port when `--port 0`), or is missing or duplicated (`host not allowed`); `Origin` not allowed |
 | 401 | token set and `Authorization: Bearer` missing or wrong (`WWW-Authenticate` sent) |
-| 429 | `too many failed authentication attempts` during the 60 s block after 10 wrong tokens (closes the connection), or `too many requests` past 300 handled requests in 60 s; both carry `Retry-After` |
-| 431 | 64 or more raw header lines (`too many headers`); Node drops lines past its limit of 64, so exactly 64 legitimate headers also get 431; closes the connection |
 | 404 | path is not exactly `/mcp` |
 | 405 | method is not POST (`Allow: POST`) |
 | 415 | content type is not `application/json` |
 | 406 | `Accept` excludes `application/json` |
-| 400 | unsupported `MCP-Protocol-Version`, bad `Content-Length`, duplicate `Origin`, `Authorization`, `Content-Type`, `MCP-Protocol-Version` or `Content-Length` headers (repeated `Accept` lines are joined), bad JSON, batch array |
-| 413 | body over 1 MB |
+| 400 | unsupported `MCP-Protocol-Version`, bad `Content-Length`, duplicate `Origin`, `Authorization`, `Content-Type`, `MCP-Protocol-Version` or `Content-Length` headers (repeated `Accept` lines are joined) |
+| 413 | body over 1 MB (closes the connection) |
+| 429 | `too many requests`: more than 300 requests in 60 s from the address that passed the checks above and whose body was fully received (`Retry-After`; the connection stays open) |
+| 400 | bad JSON, batch array |
 | 202 | notification or client response (no body) |
 | 500 | handler threw |
 
-401, 403, 413 and the failed-authentication 429 close the connection (after a 2 s linger to drain input). Error bodies are `{"jsonrpc":"2.0","error":{"code":...,"message":...}}` with no `id`.
+401, 403, 413, 431 and the failed-authentication 429 close the connection (after a 2 s linger to drain input). Error bodies are `{"jsonrpc":"2.0","error":{"code":...,"message":...}}` with no `id`.
 
 | Limit | Number | Result |
 |---|---|---|
