@@ -1,0 +1,427 @@
+{
+  "capturedAt": "2026-01-15T12:00:00.000Z",
+  "shops": [
+    {
+      "host": "alpine.example.com",
+      "name": "Alpine Outfitters"
+    },
+    {
+      "host": "bright.example.org",
+      "name": "Bright Goods"
+    },
+    {
+      "host": "cedar.example.net",
+      "name": "Cedar Market"
+    }
+  ],
+  "products": [
+    {
+      "key": "aero-kettle",
+      "name": "Aero Pour-Over Kettle",
+      "brand": "Aero",
+      "gtin": "4006381000130",
+      "mpn": "AE-AERO-1",
+      "description": "A gooseneck kettle with a precise pour spout.",
+      "category": [
+        "Kitchen",
+        "Kettles"
+      ],
+      "offers": [
+        {
+          "shop": "alpine.example.com",
+          "sku": "ALP-AERO1",
+          "price": "19.99",
+          "currency": "USD",
+          "availability": "InStock",
+          "profile": "jsonld"
+        },
+        {
+          "shop": "bright.example.org",
+          "sku": "BRG-AERO1",
+          "price": "33.47",
+          "currency": "USD",
+          "availability": "InStock",
+          "profile": "microdata"
+        },
+        {
+          "shop": "cedar.example.net",
+          "sku": "CDR-AERO1",
+          "price": "47.17",
+          "currency": "EUR",
+          "availability": "OutOfStock",
+          "profile": "og"
+        }
+      ]
+    },
+    {
+      "key": "trail-bottle",
+      "name": "Trail Steel Bottle",
+      "brand": "Trailhead",
+      "gtin": "4006381079327",
+      "mpn": "TR-TRAIL-2",
+      "description": "A vacuum insulated steel bottle for long hikes.",
+      "category": [
+        "Outdoor",
+        "Bottles"
+      ],
+      "offers": [
+        {
+          "shop": "bright.example.org",
+          "sku": "BRG-TRAI2",
+          "price": "60.32",
+          "currency": "USD",
+          "availability": "InStock",
+          "profile": "jsonld"
+        },
+        {
+          "shop": "cedar.example.net",
+          "sku": "CDR-TRAI2",
+          "price": "73.69",
+          "currency": "EUR",
+          "availability": "PreOrder",
+          "profile": "broken"
+        }
+      ]
+    },
+    {
+      "key": "nova-lamp",
+      "name": "Nova Desk Lamp",
+      "brand": "Nova",
+      "gtin": "4006381158510",
+      "mpn": "NO-NOVA-3",
+      "description": "A dimmable desk lamp with a weighted base.",
+      "category": [
+        "Home",
+        "Lighting"
+      ],
+      "offers": [
+        {
+          "shop": "alpine.example.com",
+          "sku": "ALP-NOVA3",
+          "price": "87.28",
+          "currency": "USD",
+          "availability": "InStock",
+          "profile": "bloated"
+        },
+        {
+          "shop": "bright.example.org",
+          "sku": "BRG-NOVA3",
+          "price": "100.32",
+          "currency": "USD",
+          "availability": "InStock",
+          "profile": "og"
+        },
+        {
+          "shop": "cedar.example.net",
+          "sku": "CDR-NOVA3",
+          "price": "113.58",
+          "currency": "EUR",
+          "availability": "OutOfStock",
+          "profile": "jsonld"
+        }
+      ]
+    },
+    {
+      "key": "pine-board",
+      "name": "Pine Cutting Board",
+      "brand": "Hearth",
+      "gtin": "4006381237703",
+      "mpn": "HE-PINE-4",
+      "description": "A solid pine board with a juice groove.",
+      "category": [
+        "Kitchen",
+        "Boards"
+      ],
+      "offers": [
+        {
+          "shop": "alpine.example.com",
+          "sku": "ALP-PINE4",
+          "price": "127.06",
+          "currency": "USD",
+          "availability": "InStock",
+          "profile": "microdata"
+        },
+        {
+          "shop": "bright.example.org",
+          "sku": "BRG-PINE4",
+          "price": "140.76",
+          "currency": "USD",
+          "availability": "PreOrder",
+          "profile": "og"
+        }
+      ]
+    },
+    {
+      "key": "orbit-speaker",
+      "name": "Orbit Bluetooth Speaker",
+      "brand": "Orbit",
+      "gtin": "4006381316897",
+      "mpn": "OR-ORBIT-5",
+      "description": "A compact speaker with a splash resistant shell.",
+      "category": [
+        "Audio",
+        "Speakers"
+      ],
+      "offers": [
+        {
+          "shop": "alpine.example.com",
+          "sku": "ALP-ORBI5",
+          "price": "153.91",
+          "currency": "USD",
+          "availability": "InStock",
+          "profile": "jsonld"
+        },
+        {
+          "shop": "bright.example.org",
+          "sku": "BRG-ORBI5",
+          "price": "167.28",
+          "currency": "USD",
+          "availability": "InStock",
+          "profile": "microdata"
+        },
+        {
+          "shop": "cedar.example.net",
+          "sku": "CDR-ORBI5",
+          "price": "180.87",
+          "currency": "EUR",
+          "availability": "OutOfStock",
+          "profile": "bloated"
+        }
+      ]
+    },
+    {
+      "key": "summit-pack",
+      "name": "Summit Day Pack",
+      "brand": "Trailhead",
+      "gtin": "4006381396080",
+      "mpn": "TR-SUMMIT-6",
+      "description": "A light day pack with a padded back panel.",
+      "category": [
+        "Outdoor",
+        "Packs"
+      ],
+      "offers": [
+        {
+          "shop": "cedar.example.net",
+          "sku": "CDR-SUMM6",
+          "price": "193.91",
+          "currency": "EUR",
+          "availability": "InStock",
+          "profile": "broken"
+        },
+        {
+          "shop": "alpine.example.com",
+          "sku": "ALP-SUMM6",
+          "price": "207.17",
+          "currency": "USD",
+          "availability": "PreOrder",
+          "profile": "jsonld"
+        }
+      ]
+    },
+    {
+      "key": "ember-mug",
+      "name": "Ember Ceramic Mug",
+      "brand": "Hearth",
+      "gtin": "4006381475273",
+      "mpn": "HE-EMBER-7",
+      "description": "A hand glazed mug that keeps its heat.",
+      "category": [
+        "Kitchen",
+        "Mugs"
+      ],
+      "offers": [
+        {
+          "shop": "alpine.example.com",
+          "sku": "ALP-EMBE7",
+          "price": "220.65",
+          "currency": "USD",
+          "availability": "InStock",
+          "profile": "microdata"
+        },
+        {
+          "shop": "bright.example.org",
+          "sku": "BRG-EMBE7",
+          "price": "234.35",
+          "currency": "USD",
+          "availability": "InStock",
+          "profile": "og"
+        },
+        {
+          "shop": "cedar.example.net",
+          "sku": "CDR-EMBE7",
+          "price": "247.50",
+          "currency": "EUR",
+          "availability": "OutOfStock",
+          "profile": "jsonld"
+        }
+      ]
+    },
+    {
+      "key": "pulse-watch",
+      "name": "Pulse Fitness Watch",
+      "brand": "Pulse",
+      "gtin": "4006381554466",
+      "mpn": "PU-PULSE-8",
+      "description": "A fitness watch with a week long battery.",
+      "category": [
+        "Wearables",
+        "Watches"
+      ],
+      "offers": [
+        {
+          "shop": "bright.example.org",
+          "sku": "BRG-PULS8",
+          "price": "260.87",
+          "currency": "USD",
+          "availability": "InStock",
+          "profile": "microdata"
+        },
+        {
+          "shop": "cedar.example.net",
+          "sku": "CDR-PULS8",
+          "price": "274.46",
+          "currency": "EUR",
+          "availability": "PreOrder",
+          "profile": "bloated"
+        }
+      ]
+    },
+    {
+      "key": "lumen-torch",
+      "name": "Lumen Pocket Torch",
+      "brand": "Nova",
+      "gtin": "4006381633659",
+      "mpn": "NO-LUMEN-9",
+      "description": "A rechargeable pocket torch with three modes.",
+      "category": [
+        "Outdoor",
+        "Lights"
+      ],
+      "offers": [
+        {
+          "shop": "alpine.example.com",
+          "sku": "ALP-LUME9",
+          "price": "287.50",
+          "currency": "USD",
+          "availability": "InStock",
+          "profile": "og"
+        },
+        {
+          "shop": "bright.example.org",
+          "sku": "BRG-LUME9",
+          "price": "300.76",
+          "currency": "USD",
+          "availability": "InStock",
+          "profile": "jsonld"
+        },
+        {
+          "shop": "cedar.example.net",
+          "sku": "CDR-LUME9",
+          "price": "314.24",
+          "currency": "EUR",
+          "availability": "OutOfStock",
+          "profile": "broken"
+        }
+      ]
+    },
+    {
+      "key": "quill-notebook",
+      "name": "Quill Dot Notebook",
+      "brand": "Quill",
+      "gtin": "4006381712842",
+      "mpn": "QU-QUILL-10",
+      "description": "A stitched notebook with dotted pages.",
+      "category": [
+        "Office",
+        "Notebooks"
+      ],
+      "offers": [
+        {
+          "shop": "alpine.example.com",
+          "sku": "ALP-QUIL10",
+          "price": "327.94",
+          "currency": "USD",
+          "availability": "InStock",
+          "profile": "og"
+        },
+        {
+          "shop": "bright.example.org",
+          "sku": "BRG-QUIL10",
+          "price": "341.09",
+          "currency": "USD",
+          "availability": "PreOrder",
+          "profile": "jsonld"
+        }
+      ]
+    },
+    {
+      "key": "tide-towel",
+      "name": "Tide Travel Towel",
+      "brand": "Tide",
+      "gtin": "4006381792035",
+      "mpn": "TI-TIDE-11",
+      "description": "A quick drying towel that packs small.",
+      "category": [
+        "Travel",
+        "Towels"
+      ],
+      "offers": [
+        {
+          "shop": "alpine.example.com",
+          "sku": "ALP-TIDE11",
+          "price": "354.46",
+          "currency": "USD",
+          "availability": "InStock",
+          "profile": "microdata"
+        },
+        {
+          "shop": "bright.example.org",
+          "sku": "BRG-TIDE11",
+          "price": "368.05",
+          "currency": "USD",
+          "availability": "InStock",
+          "profile": "bloated"
+        },
+        {
+          "shop": "cedar.example.net",
+          "sku": "CDR-TIDE11",
+          "price": "381.09",
+          "currency": "EUR",
+          "availability": "OutOfStock",
+          "profile": "og"
+        }
+      ]
+    },
+    {
+      "key": "forge-knife",
+      "name": "Forge Chef Knife",
+      "brand": "Forge",
+      "gtin": "4006381871228",
+      "mpn": "FO-FORGE-12",
+      "description": "A forged chef knife with a full tang.",
+      "category": [
+        "Kitchen",
+        "Knives"
+      ],
+      "offers": [
+        {
+          "shop": "cedar.example.net",
+          "sku": "CDR-FORG12",
+          "price": "394.35",
+          "currency": "EUR",
+          "availability": "InStock",
+          "profile": "jsonld"
+        },
+        {
+          "shop": "alpine.example.com",
+          "sku": "ALP-FORG12",
+          "price": "407.83",
+          "currency": "USD",
+          "availability": "PreOrder",
+          "profile": "microdata"
+        }
+      ]
+    }
+  ]
+}
