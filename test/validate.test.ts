@@ -72,6 +72,31 @@ test('LocalGraph rejects missing edge target, wrong prefix, duplicates, bad edge
   rejects(() => validateLocalGraph({ ...graph, edges: [{ ...graph.edges[0], id: 'wrong' }] }), 'from|type|to');
 });
 
+test('LocalGraph rejects unknown/duplicate edges, bad version, null props, __proto__ type', () => {
+  const e = graph.edges[0];
+  rejects(() => validateLocalGraph({ ...graph, edges: [{ ...e, type: 'bogus', id: `${e.from}|bogus|${e.to}` }] }), 'EdgeType');
+  rejects(() => validateLocalGraph({ ...graph, edges: [e, e] }), 'duplicate edge id');
+  rejects(() => validateLocalGraph({ ...graph, version: '1' }), 'version');
+  rejects(
+    () => validateLocalGraph({ ...graph, nodes: [{ ...graph.nodes[0], props: { name: null } }, graph.nodes[1]] }),
+    'props.name',
+  );
+  const proto = { id: '[object Object]x', type: '__proto__', props: {} };
+  rejects(() => validateLocalGraph({ ...graph, nodes: [proto], edges: [] }), 'NodeType');
+});
+
+test('ProductRecord rejects missing field and duplicate images; non-objects throw ValidationError', () => {
+  const { sku: _sku, ...noSku } = record;
+  rejects(() => validateProductRecord(noSku), 'sku');
+  const img = record.images[0];
+  rejects(() => validateProductRecord({ ...record, images: [img, img] }), 'images');
+  for (const bad of [null, 'x']) {
+    rejects(() => validateCaptureInput(bad), 'CaptureInput');
+    rejects(() => validateProductRecord(bad), 'ProductRecord');
+    rejects(() => validateLocalGraph(bad), 'LocalGraph');
+  }
+});
+
 test('fixtures exist and lamps carry the GTIN', () => {
   for (const f of ['lamp-2026-11-01.html', 'lamp-2026-11-15.html', 'chair-client-output.json', 'no-product.html']) {
     assert.ok(existsSync(fixture(f)), f);

@@ -118,8 +118,10 @@ function validateNodes(value: unknown): ReadonlySet<string> {
     const path = `LocalGraph.nodes[${i}]`;
     const node = object(n, path);
     const id = string(node.id, `${path}.id`);
-    const prefix = typeof node.type === 'string' ? ID_PREFIX[node.type as NodeType] : undefined;
-    if (prefix === undefined) fail(`${path}.type`, 'must be a known NodeType');
+    if (typeof node.type !== 'string' || !Object.hasOwn(ID_PREFIX, node.type)) {
+      fail(`${path}.type`, 'must be a known NodeType');
+    }
+    const prefix = ID_PREFIX[node.type as NodeType];
     if (!id.startsWith(prefix)) fail(`${path}.id`, `must start with '${prefix}' for type ${String(node.type)}`);
     if (ids.has(id)) fail(`${path}.id`, `duplicate node id ${id}`);
     ids.add(id);
