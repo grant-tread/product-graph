@@ -153,6 +153,23 @@ test('conflicts sorted by key then value; gtin conflict beats mpn conflict and t
   });
 });
 
+test('mpn conflicts are sorted by value, not page order', () => {
+  const r = identity([
+    page('z.html', 'own', { gtin: G1, brand: 'Acme', mpn: 'K-9' }),
+    page('y.html', 'competitor', { gtin: G2, brand: 'Acme', mpn: 'K-9' }),
+    page('a.html', 'own', { gtin: G3, brand: 'Acme', mpn: 'K-1' }),
+    page('b.html', 'competitor', { gtin: G4, brand: 'Acme', mpn: 'K-1' }),
+  ]);
+  assert.equal(r.status, 'warn');
+  assert.deepEqual(r.value, {
+    conflicts: [
+      { key: 'mpn', value: 'acme:k-1', files: ['a.html', 'b.html'] },
+      { key: 'mpn', value: 'acme:k-9', files: ['y.html', 'z.html'] },
+    ],
+    ownWithoutKey: [],
+  });
+});
+
 test('records[0] only', () => {
   const own: SitePage = { file: 'a.html', role: 'own', records: [rec({ gtin: G1, brand: 'Acme', mpn: 'K-100' }), rec({ gtin: G2, brand: 'Acme', mpn: 'K-200' })] };
   const r = identity([own, page('c.html', 'competitor', { gtin: G1, brand: 'Acme', mpn: 'K-200' })]);
