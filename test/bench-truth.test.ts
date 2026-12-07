@@ -129,11 +129,11 @@ const extra = loadCatalog({
   shops: [{ host: 'one.example.com', name: 'Shop One' }, { host: 'two.example.org', name: 'Second Store' }, { host: 'three.example.net', name: 'Third Place' }],
   products: [
     { key: 'trio', name: 'Trio Lamp', brand: 'Acme', gtin: GTIN_C, mpn: 'T-1', description: 'A lamp', category: ['Home'],
-      offers: [offer('one.example.com', 'T1', '41.00', 'InStock', 'og'), offer('two.example.org', 'T2', '35.00', 'InStock', 'broken'), offer('three.example.net', 'T3', '38.00', 'PreOrder', 'microdata')] },
+      offers: [offer('one.example.com', 'T1', '41.00', 'InStock', 'og'), offer('two.example.org', 'T2', '35.00', 'OutOfStock', 'broken'), offer('three.example.net', 'T3', '38.00', 'PreOrder', 'microdata')] },
     { key: 'twice', name: 'Twice Pan', brand: 'Acme', gtin: GTIN_D, mpn: 'P-1', description: 'A pan', category: ['Home'],
-      offers: [offer('one.example.com', 'P1', '12.00', 'InStock', 'broken'), offer('two.example.org', 'P2', '11.00', 'InStock', 'broken')] },
+      offers: [offer('one.example.com', 'P1', '12.00', 'InStock', 'broken'), offer('two.example.org', 'P2', '11.00', 'OutOfStock', 'broken')] },
     { key: 'allog', name: 'Only Og', brand: 'Acme', gtin: GTIN_E, mpn: 'O-1', description: 'An og item', category: ['Home'],
-      offers: [offer('one.example.com', 'O1', '3.50', 'InStock', 'og'), offer('two.example.org', 'O2', '4.50', 'InStock', 'og')] },
+      offers: [offer('one.example.com', 'O1', '3.50', 'InStock', 'og'), offer('two.example.org', 'O2', '4.50', 'OutOfStock', 'og')] },
   ],
 });
 const X = (id: string) => buildTasks(extra).find((t) => t.id === id)!;
