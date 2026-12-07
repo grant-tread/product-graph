@@ -92,7 +92,7 @@ function assertTransportRejection(r: Res, status: number) {
   assert.equal(r.status, status);
   const body = JSON.parse(r.text);
   assert.equal(body.jsonrpc, '2.0');
-  assert.equal(body.id, null);
+  assert.equal('id' in body, false, 'transport errors have no id key');
   assert.equal(body.error.code, -32000);
   assert.equal(typeof body.error.message, 'string');
   assert.equal(r.headers['content-type'], 'application/json');
@@ -149,7 +149,7 @@ test('batch, bad JSON, empty body and unknown method', async () => {
   for (const body of ['{nope', '']) {
     const r = await send(port, body);
     assert.equal(r.status, 400);
-    assert.deepEqual(JSON.parse(r.text), { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+    assert.deepEqual(JSON.parse(r.text), { jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' } });
   }
   const unknown = await rpc(port, { jsonrpc: '2.0', id: 5, method: 'nope/nope' });
   assert.equal(unknown.status, 200);
@@ -329,7 +329,7 @@ test('an idle keep-alive socket is destroyed after idleTimeoutMs', async () => {
 });
 
 test('2000 pipelined requests from a client that never reads stay bounded', async () => {
-  const { server, port } = await start({ idleTimeoutMs: 300 });
+  const { server, port } = await start({ idleTimeoutMs: 300, rateLimit: { maxRequests: 10_000 } }); // measure handled requests, not 429s
   const serverSockClosed = new Promise<void>((r) => server.once('connection', (s) => s.once('close', () => r())));
   const rss0 = process.memoryUsage().rss;
   const sock = connect(port, '127.0.0.1');
@@ -346,7 +346,7 @@ test('2000 pipelined requests from a client that never reads stay bounded', asyn
 });
 
 test('a client that closes right after sending does not break the server', async () => {
-  const { port } = await start();
+  const { port } = await start({ maxConnectionsPerAddress: 64 }); // 20 sockets from one address
   const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
   for (let i = 0; i < 20; i++) {
     const sock = connect(port, '127.0.0.1');
@@ -374,7 +374,7 @@ test('a throwing handle gives 500', async () => {
   const { port } = await start({ handle: () => { throw new Error('boom'); } });
   const r = await rpc(port, { jsonrpc: '2.0', id: 1, method: 'ping' });
   assert.equal(r.status, 500);
-  assert.deepEqual(JSON.parse(r.text), { jsonrpc: '2.0', id: null, error: { code: -32603, message: 'Internal error' } });
+  assert.deepEqual(JSON.parse(r.text), { jsonrpc: '2.0', error: { code: -32603, message: 'Internal error' } });
   assertStdHeaders(r);
 });
 
