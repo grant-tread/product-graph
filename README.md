@@ -60,12 +60,73 @@ database read-only, so nothing a client sends can change it, and it never create
 | `get_product` | `productId` | schema.org Product with the latest offer per seller; error if unknown |
 | `search_products` | `query`, `limit?` (1-100, default 20) | array of schema.org Products |
 | `price_history` | `productId` | oldest-first array of price observations; error if unknown |
+| `compare_offers` | `productId` | latest offer per shop, cheapest first inside each currency (currencies are never converted); `capturedAt` shows how old each price is; error if unknown |
 
 ```sh
 claude mcp add product-graph -- node /abs/path/src/cli.ts mcp --db /abs/path/data/products.db
 ```
 
 Use absolute paths: MCP clients start the server from another directory.
+
+## Cross-shop identity
+
+Shops expose different identifiers for one product; offers still attach to one product.
+Nothing is re-keyed: links are stored in a table and resolved at read time.
+
+1. Keys of a record: GTIN, brand+MPN, shop SKU (a `product:url:` id is never a key).
+2. Each weaker key links to the record's strongest key (gtin > brand+mpn > sku).
+3. A GTIN never resolves to anything else; a brand+MPN claimed by two GTINs belongs to neither.
+4. Any known id (old mpn or sku id included) returns the merged product; `@id` is the canonical id and the others are in `alternateIds`.
+5. Result is independent of merge order; junk MPNs (`N/A`, under 3 characters, ...) never link.
+
+Known limit: a weaker key never pulls a stronger one, so a shop that showed brand+MPN+SKU
+once and GTIN+SKU later can end up as two products.
+
+An existing database is upgraded by running any read-write command once, e.g.
+`node src/cli.ts search ""`. Read-only servers (`mcp`, `mcp-http`) do not migrate.
+`test/e2e-identity.test.ts` runs this with three shop fixtures.
+
+## MCP over HTTP
+
+```sh
+node src/cli.ts mcp-http [--db <path>] [--host <ip>] [--port <n>]
+```
+
+Same tools as `mcp`, over Streamable HTTP at `/mcp`: stateless, POST only, JSON responses,
+no SSE, no session id. The database is opened read-only.
+
+| Env var | Default | Meaning |
+| --- | --- | --- |
+| `PRODUCT_GRAPH_HTTP_TOKEN` | unset | bearer token, 32 to 512 printable ASCII chars (`openssl rand -base64 32`); required for a non-loopback host |
+| `PRODUCT_GRAPH_HTTP_HOST` | `127.0.0.1` | bind address (`--host` wins) |
+| `PRODUCT_GRAPH_HTTP_PORT` | `3920` | port (`--port` wins; 0 picks one) |
+| `PRODUCT_GRAPH_HTTP_ORIGINS` | unset | comma-separated extra allowed Origins |
+
+The token comes from the environment only, never a flag. Status codes, first failing rule wins:
+
+| Status | When |
+| --- | --- |
+| 403 | on a loopback bind, `Host` is not exactly `localhost`, `127.0.0.1` or `[::1]` with a port equal to `--port` (any port when `--port 0`), or is missing or duplicated (`host not allowed`); `Origin` not allowed |
+| 401 | token set and `Authorization: Bearer` missing or wrong (`WWW-Authenticate` sent) |
+| 404 | path is not exactly `/mcp` |
+| 405 | method is not POST (`Allow: POST`) |
+| 415 | content type is not `application/json` |
+| 406 | `Accept` excludes `application/json` |
+| 400 | unsupported `MCP-Protocol-Version`, bad `Content-Length`, duplicate `Origin`, `Authorization`, `Content-Type` or `Accept` headers, bad JSON, batch array |
+| 413 | body over 1 MB |
+| 202 | notification or client response (no body) |
+| 500 | handler threw |
+
+Behind a port-forward or a proxy that rewrites `Host` (for example to a public name or a different port), requests get 403 `host not allowed`; make the proxy pass a loopback `Host` with the server's port.
+
+```sh
+claude mcp add --transport http product-graph http://127.0.0.1:3920/mcp --header "Authorization: Bearer $PRODUCT_GRAPH_HTTP_TOKEN"
+```
+
+Limits: no TLS (put a reverse proxy in front for anything off loopback); no rate limiting;
+any client can fill the 64 connection slots before auth; a static bearer token will not
+satisfy hosted connectors that expect OAuth; do not expose a token-less loopback server
+through a tunnel.
 
 ## Risks and open questions
 
