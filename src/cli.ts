@@ -9,6 +9,8 @@ import { ConfigError, httpConfig, isLoopbackHost, type HttpConfig } from './mcp/
 import { createMcpHttpServer } from './mcp/http.ts';
 import type { Server } from 'node:http';
 import { openStore } from './store/sqlite.ts';
+import { SCHEMA_VERSION } from './store/schema.ts';
+import { schemaVersionOf } from './store/version.ts';
 import { getProduct, searchProducts, priceHistory } from './query.ts';
 import type { CaptureInput } from './types.ts';
 
@@ -36,6 +38,15 @@ function openDb(path: string | undefined) {
   return openStore(p);
 }
 
+/** S7: refuse a newer schema, warn once on version 0, silent otherwise. */
+function checkSchemaNotice(cmd: string, path: string): void {
+  const v = schemaVersionOf(path);
+  if (v > SCHEMA_VERSION) throw new Error(`${cmd}: database schema is newer than this program`);
+  if (v < 1) {
+    console.error(`warning: ${cmd}: database has no identity links (schema version 0); products from different shops are not merged. Upgrade once with: node src/cli.ts search "" --db ${path}`);
+  }
+}
+
 function listen(server: Server, cfg: HttpConfig): Promise<number> {
   return new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -55,6 +66,7 @@ async function serveHttp(path: string, host: string | undefined, port: string | 
     throw e;
   }
   if (!existsSync(path)) throw new Error(`mcp-http: database not found: ${path}`);
+  checkSchemaNotice('mcp-http', path);
   const store = openStore(path, { readOnly: true });
   const server = createMcpHttpServer(store, cfg);
   let actual: number;
@@ -133,6 +145,7 @@ export function run(argv: readonly string[]): unknown {
     if (args.length !== 0) throw new UsageError('mcp: takes no arguments');
     const path = values.db ?? process.env.PRODUCT_GRAPH_DB ?? 'data/products.db';
     if (!existsSync(path)) throw new Error(`mcp: database not found: ${path}`);
+    checkSchemaNotice('mcp', path);
     const store = openStore(path, { readOnly: true });
     return serveStdio(store, process.stdin, process.stdout).finally(() => store.close()).then(() => MCP_DONE);
   }
