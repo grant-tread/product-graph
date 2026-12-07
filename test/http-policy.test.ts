@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { ConfigError, MAX_BODY_BYTES, checkRequest, httpConfig, isLoopbackHost, tokenMatches } from '../src/mcp/http-policy.ts';
 import type { HttpConfig, RequestMeta } from '../src/mcp/http-policy.ts';
 
-const TOKEN = 'abcdefghijklmnop1234';
+const TOKEN = 'abcdefghijklmnop1234567890ABCDEF'; // 32 characters
 const VERSIONS = ['2025-06-18', '2024-11-05'];
 const local: HttpConfig = { host: '127.0.0.1', port: 0, token: null, allowedOrigins: [] };
 const secured: HttpConfig = { ...local, token: TOKEN };
 const remote: HttpConfig = { host: '0.0.0.0', port: 0, token: TOKEN, allowedOrigins: ['https://app.example'] };
 
 const req = (headers: RequestMeta['headers'] = {}, over: Partial<RequestMeta> = {}): RequestMeta => ({
-  method: 'POST', url: '/mcp', headers: { 'content-type': 'application/json', ...headers }, ...over,
+  method: 'POST', url: '/mcp', headers: { host: '127.0.0.1:3920', 'content-type': 'application/json', ...headers }, ...over,
 });
 const status = (m: RequestMeta, cfg = local) => checkRequest(m, cfg, VERSIONS)?.status ?? null;
 const auth = { authorization: `Bearer ${TOKEN}` };
@@ -36,6 +36,7 @@ test('httpConfig rejects bad values without leaking the token', () => {
   bad({ port: '-1' }, {}, 'PRODUCT_GRAPH_HTTP_PORT');
   bad({ port: '123456' }, {}, 'PRODUCT_GRAPH_HTTP_PORT');
   bad({}, { PRODUCT_GRAPH_HTTP_TOKEN: 'short' }, 'PRODUCT_GRAPH_HTTP_TOKEN');
+  bad({}, { PRODUCT_GRAPH_HTTP_TOKEN: 'x'.repeat(31) }, 'openssl rand -base64 32');
   bad({}, { PRODUCT_GRAPH_HTTP_TOKEN: 'has space in it 1234567' }, 'PRODUCT_GRAPH_HTTP_TOKEN');
   bad({}, { PRODUCT_GRAPH_HTTP_TOKEN: 'x'.repeat(513) }, 'PRODUCT_GRAPH_HTTP_TOKEN');
   bad({}, { PRODUCT_GRAPH_HTTP_ORIGINS: 'http://a.example/path' }, 'PRODUCT_GRAPH_HTTP_ORIGINS');
@@ -51,6 +52,7 @@ test('httpConfig token, origins, non-loopback with token', () => {
   assert.equal(c.token, TOKEN);
   assert.deepEqual(c.allowedOrigins, ['https://app.example', 'http://b.example:8080']);
   assert.equal(httpConfig({}, { PRODUCT_GRAPH_HTTP_TOKEN: '' }).token, null);
+  assert.equal(httpConfig({}, { PRODUCT_GRAPH_HTTP_TOKEN: 'x'.repeat(32) }).token, 'x'.repeat(32));
 });
 
 test('tokenMatches', () => {
@@ -66,6 +68,24 @@ test('tokenMatches', () => {
 test('checkRequest passes a good request', () => {
   assert.equal(checkRequest(req(), local, VERSIONS), null);
   assert.equal(checkRequest(req(auth), secured, VERSIONS), null);
+});
+
+test('rule 0: Host on a loopback bind', () => {
+  const fixed: HttpConfig = { ...local, port: 3920 };
+  for (const host of ['127.0.0.1:3920', 'localhost:3920', 'LOCALHOST:3920', '[::1]:3920', '[::1]']) {
+    assert.equal(status(req({ host }), local), null, host); // port 0: any port
+  }
+  for (const host of ['127.0.0.1:3920', 'localhost:3920', 'LocalHost:3920', '[::1]:3920']) assert.equal(status(req({ host }), fixed), null, host);
+  for (const host of ['127.0.0.1:3921', 'localhost', '[::1]', '::1:3920', 'attacker.example:3920', 'localhost.attacker.example:3920',
+    '127.0.0.2:3920', 'localhost:3920/x', 'user@localhost:3920', '']) {
+    assert.equal(status(req({ host }), fixed), 403, host);
+  }
+  assert.equal(status(req({ host: 'attacker.example:3920' })), 403);
+  assert.equal(status({ method: 'POST', url: '/mcp', headers: { 'content-type': 'application/json' } }, fixed), 403);
+  assert.equal(status(req({ host: ['127.0.0.1:3920', '127.0.0.1:3920'] }), fixed), 403);
+  const rej = checkRequest(req({ host: 'attacker.example:3920', origin: 'http://evil.example' }), fixed, VERSIONS);
+  assert.deepEqual(rej, { status: 403, message: 'host not allowed' }); // before the Origin rule
+  assert.equal(status(req({ ...auth, host: 'attacker.example:3920' }), remote), null); // off-loopback: unchanged
 });
 
 test('rule 1: origin', () => {
@@ -107,7 +127,7 @@ test('rule 3-4: path and method', () => {
 test('rule 5: content-type', () => {
   assert.equal(status(req({ 'content-type': 'Application/JSON; charset=utf-8' })), null);
   assert.equal(status(req({ 'content-type': 'text/plain' })), 415);
-  assert.equal(status({ method: 'POST', url: '/mcp', headers: {} }), 415);
+  assert.equal(status({ method: 'POST', url: '/mcp', headers: { host: 'localhost' } }), 415);
 });
 
 test('rule 6: accept', () => {
