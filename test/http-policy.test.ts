@@ -207,3 +207,20 @@ test('2026-07-28 stays unsupported', () => {
   const rej = checkRequest(req({ 'mcp-protocol-version': '2026-07-28' }), local, VERSIONS);
   assert.deepEqual(rej, { status: 400, message: 'unsupported protocol version' });
 });
+
+test('duplicate headers are rejected as duplicates, whatever the values', () => {
+  const dup = { status: 400, message: 'duplicate header' };
+  const run = (headers: RequestMeta['headers']) => checkRequest(req(headers), local, VERSIONS);
+  assert.deepEqual(run({ 'mcp-protocol-version': ['2025-06-18', '2025-06-18'] }), dup);
+  assert.deepEqual(run({ 'content-length': ['5', '5'] }), dup);
+  assert.deepEqual(run({ origin: [] }), dup);
+  assert.equal(status(req({ host: [] })), 403);
+});
+
+test('a Host without a port means port 80', () => {
+  const at = (port: number): HttpConfig => ({ ...local, port });
+  for (const host of ['localhost', '127.0.0.1']) {
+    assert.equal(status(req({ host }), at(80)), null, host);
+    assert.equal(status(req({ host }), at(3920)), 403, host);
+  }
+});
