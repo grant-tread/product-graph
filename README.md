@@ -202,3 +202,7 @@ through a tunnel.
 7. `node:sqlite` still prints an ExperimentalWarning on Node 24; its API could change.
 8. Open: which tool and which three sites matter most for iteration 2? Is a local MCP
    server or an HTTP endpoint the preferred agent surface?
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE). Use it, change it, and build it into your own products.
