@@ -1,0 +1,17 @@
+{
+  "@context": "https://schema.org",
+  "@type": "Product",
+  "name": "Fjord Office Chair",
+  "sku": "FJ-900",
+  "mpn": "FJ900-BLK",
+  "brand": "Nordsit",
+  "image": "https://chairs.example.org/img/fjord.jpg",
+  "offers": [
+    {
+      "@type": "Offer",
+      "price": 199,
+      "priceCurrency": "EUR",
+      "availability": "https://schema.org/OutOfStock"
+    }
+  ]
+}
