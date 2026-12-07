@@ -1,0 +1,163 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import type { CaptureInput } from '../src/types.ts';
+import { extractProducts } from '../src/extract/index.ts';
+import { jsonLdExtractor } from '../src/extract/jsonld.ts';
+import { validateProductRecord } from '../src/validate.ts';
+
+const base: CaptureInput = { url: 'https://shop.example.org/p/x', capturedAt: '2026-11-20T09:00:00.000Z', contentType: 'application/json', body: '' };
+const run = (json: unknown) => {
+  const out = jsonLdExtractor.extract({ ...base, body: JSON.stringify(json) });
+  for (const r of out) validateProductRecord(r);
+  return out;
+};
+const fixture = (f: string, url: string): CaptureInput =>
+  ({ ...base, url, contentType: 'text/html', body: readFileSync(new URL(`../fixtures/${f}`, import.meta.url), 'utf8') });
+const offer = (price: string) => ({ '@type': 'Offer', price, priceCurrency: 'USD' });
+
+test('AggregateOffer: lowPrice only', () => {
+  const r = run({ '@type': 'Product', name: 'A', offers: { '@type': 'AggregateOffer', lowPrice: '9.5', priceCurrency: 'USD', availability: 'https://schema.org/InStock' } });
+  assert.deepEqual(r[0]!.offers.map((o) => ({ ...o })), [{ price: '9.5', priceCurrency: 'USD', availability: 'InStock', seller: null, url: null }]);
+});
+
+test('AggregateOffer: nested offers used instead', () => {
+  const r = run({ '@type': 'Product', name: 'A', offers: { '@type': 'AggregateOffer', lowPrice: '1', priceCurrency: 'USD', offers: [offer('5'), offer('6'), { '@type': 'AggregateOffer', lowPrice: '1', priceCurrency: 'USD' }] } });
+  assert.deepEqual(r[0]!.offers.map((o) => o.price), ['5', '6']);
+});
+
+test('AggregateOffer: no price is dropped', () => {
+  const r = run({ '@type': 'Product', name: 'A', offers: [{ '@type': 'AggregateOffer', priceCurrency: 'USD' }] });
+  assert.deepEqual(r[0]!.offers, []);
+});
+
+test('aggregate fixture', () => {
+  const r = extractProducts(fixture('jsonld-aggregate.html', 'https://shop.example.org/p/kettle'));
+  assert.equal(r[0]!.offers[0]!.price, '24.50');
+  assert.equal(r[0]!.offers[0]!.priceCurrency, 'GBP');
+});
+
+test('variants fixture: @id refs in @graph, inheritance, no sku/gtin/offers inheritance', () => {
+  const r = extractProducts(fixture('jsonld-variants.html', 'https://shop.example.org/p/tern'));
+  assert.deepEqual(r.map((x) => x.name), ['Tern Jacket Red', 'Tern Jacket']);
+  const [red, blue] = r;
+  assert.equal(red!.brand, 'Tern');
+  assert.deepEqual(red!.category, ['Apparel', 'Jackets']);
+  assert.deepEqual(red!.images, ['https://shop.example.org/img/tern.jpg']);
+  assert.equal(red!.description, 'Packable rain jacket.');
+  assert.equal(red!.sku, 'TERN-R');
+  assert.equal(red!.gtin, '04006381333931');
+  assert.equal(blue!.sku, 'TERN-B');
+  assert.equal(blue!.gtin, null);
+  assert.equal(blue!.offers[0]!.availability, 'OutOfStock');
+});
+
+test('ProductGroup with inline variants; own fields win, offers not inherited', () => {
+  const r = run({
+    '@type': 'ProductGroup', name: 'G', brand: 'B', image: '/g.jpg', sku: 'G-SKU', gtin: '12345670', offers: offer('1'),
+    hasVariant: [{ '@type': 'Product', name: 'V1', brand: 'Own' }, { '@type': 'Product', name: 'V2' }],
+  });
+  assert.deepEqual(r.map((x) => x.name), ['V1', 'V2']);
+  assert.deepEqual(r.map((x) => x.brand), ['Own', 'B']);
+  assert.deepEqual(r[0]!.images, ['https://shop.example.org/g.jpg']);
+  for (const v of r) { assert.equal(v.sku, null); assert.equal(v.gtin, null); assert.deepEqual(v.offers, []); }
+});
+
+test('variant also standalone is emitted once, with inheritance, in first-sighting order', () => {
+  const v = { '@type': 'Product', '@id': '#v', sku: 'S' };
+  const r = run({ '@graph': [v, { '@type': 'ProductGroup', name: 'G', hasVariant: [{ '@id': '#v' }] }, { '@type': 'Product', name: 'Z' }] });
+  assert.deepEqual(r.map((x) => x.name), ['G', 'Z']);
+  assert.equal(r[0]!.sku, 'S');
+});
+
+test('group without usable variants is emitted itself', () => {
+  const r = run({ '@type': 'ProductGroup', name: 'Solo', sku: 'X', hasVariant: [{ '@id': '#missing' }, 'junk'] });
+  assert.deepEqual(r.map((x) => [x.name, x.sku]), [['Solo', 'X']]);
+});
+
+test('isVariantOf inherits (inline and by @id)', () => {
+  const group = { '@type': 'ProductGroup', '@id': '#g', name: 'G', brand: 'B' };
+  const r = run({ '@graph': [group, { '@type': 'Product', name: 'P1', isVariantOf: { '@id': '#g' } }, { '@type': 'Product', name: 'P2', isVariantOf: group }] });
+  // a group reached only through isVariantOf is not also emitted itself
+  assert.deepEqual(r.map((x) => [x.name, x.brand]), [['P1', 'B'], ['P2', 'B']]);
+});
+
+test('isVariantOf inherits category and images', () => {
+  const g = { '@type': 'ProductGroup', '@id': '#g', name: 'G', category: 'A > B', image: '/g.jpg' };
+  const r = run({ '@graph': [{ '@type': 'Product', name: 'P', isVariantOf: { '@id': '#g' } }, g] });
+  assert.deepEqual(r.map((x) => [x.name, x.category, x.images]), [['P', ['A', 'B'], ['https://shop.example.org/g.jpg']]]);
+});
+
+test('group listed before its standalone variant: order is first sighting', () => {
+  const r = run({ '@graph': [
+    { '@type': 'Product', name: 'First' },
+    { '@type': 'ProductGroup', name: 'G', brand: 'B', hasVariant: [{ '@id': '#v' }, { '@type': 'Product', name: 'Inline' }] },
+    { '@type': 'Product', '@id': '#v', name: 'V' },
+  ] });
+  assert.deepEqual(r.map((x) => [x.name, x.brand]), [['First', null], ['V', 'B'], ['Inline', 'B']]);
+});
+
+test('variant listed in two groups is emitted once, with the first group', () => {
+  const v = { '@type': 'Product', '@id': '#v', name: 'V' };
+  const r = run({ '@graph': [
+    v,
+    { '@type': 'ProductGroup', name: 'G1', brand: 'One', hasVariant: [{ '@id': '#v' }] },
+    { '@type': 'ProductGroup', name: 'G2', brand: 'Two', hasVariant: [{ '@id': '#v' }] },
+  ] });
+  assert.deepEqual(r.map((x) => [x.name, x.brand]), [['V', 'One']]);
+});
+
+test('hasVariant pointing at a ProductGroup is ignored', () => {
+  const r = run({ '@graph': [
+    { '@type': 'ProductGroup', '@id': '#a', name: 'A', hasVariant: [{ '@id': '#b' }] },
+    { '@type': 'ProductGroup', '@id': '#b', name: 'B', hasVariant: [{ '@id': '#a' }, { '@type': 'ProductGroup', name: 'C' }] },
+  ] });
+  assert.deepEqual(r.map((x) => x.name), ['A', 'B']);
+});
+
+test('priceCurrency must be valid as written', () => {
+  const r = run({ '@type': 'Product', name: 'A', offers: [offer('1'), { ...offer('2'), priceCurrency: ' USD ' }, { ...offer('3'), priceCurrency: 'usd' }] });
+  assert.deepEqual(r[0]!.offers.map((o) => o.price), ['1']);
+});
+
+test('objects in scalar fields never throw', () => {
+  const o = { toString: 1, valueOf: 1 };
+  const r = run({ '@type': 'Product', name: 'x', gtin: o, gtin13: o, sku: o, mpn: o, brand: o, category: o, image: o, description: o,
+    offers: { '@type': 'Offer', price: o, priceCurrency: o, availability: o, seller: o, url: o } });
+  assert.equal(r.length, 1);
+  assert.equal(r[0]!.gtin, null);
+});
+
+test('many products pointing at one group with many images stay linear', () => {
+  const image = Array.from({ length: 3000 }, (_, i) => `/i${i}.jpg`);
+  const nodes = Array.from({ length: 3000 }, () => ({ '@type': 'Product', isVariantOf: { '@id': 'g' } }));
+  const body = JSON.stringify({ '@graph': [{ '@type': 'ProductGroup', '@id': 'g', image }, ...nodes] });
+  const t0 = performance.now();
+  jsonLdExtractor.extract({ ...base, body });
+  assert.ok(performance.now() - t0 < 500);
+});
+
+test('hasVariant capped at 100 items', () => {
+  const hasVariant = [...Array.from({ length: 100 }, () => 'junk'), ...Array.from({ length: 50 }, (_, i) => ({ '@type': 'Product', name: `V${i}` }))];
+  const r = run({ '@type': 'ProductGroup', name: 'G', hasVariant });
+  assert.deepEqual(r.map((x) => x.name), ['G']); // the 50 real variants sit past item 100
+});
+
+test('self-referencing @id cycle terminates', () => {
+  const r = run({ '@graph': [
+    { '@type': 'ProductGroup', '@id': '#g', name: 'G', hasVariant: [{ '@id': '#g' }] },
+    { '@type': 'Product', '@id': '#p', name: 'P', isVariantOf: { '@id': '#p' } },
+  ] });
+  assert.deepEqual(r.map((x) => x.name), ['G', 'P']);
+});
+
+test('at most 50 products per page', () => {
+  const r = run(Array.from({ length: 80 }, (_, i) => ({ '@type': 'Product', name: `P${i}` })));
+  assert.equal(r.length, 50);
+});
+
+test('lamp fixtures unchanged', () => {
+  const r = extractProducts(fixture('lamp-2026-11-01.html', 'https://shop.example.com/p/aurora-table-lamp'));
+  assert.equal(r.length, 1);
+  assert.equal(r[0]!.offers[0]!.price, '49.99');
+});

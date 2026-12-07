@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<title>Tern Jacket</title>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "ProductGroup",
+      "@id": "https://shop.example.org/p/tern#group",
+      "name": "Tern Jacket",
+      "description": "Packable rain jacket.",
+      "brand": {"@type": "Brand", "name": "Tern"},
+      "category": "Apparel > Jackets",
+      "image": "https://shop.example.org/img/tern.jpg",
+      "hasVariant": [
+        {"@id": "https://shop.example.org/p/tern#red"},
+        {"@id": "https://shop.example.org/p/tern#blue"}
+      ]
+    },
+    {
+      "@type": "Product",
+      "@id": "https://shop.example.org/p/tern#red",
+      "name": "Tern Jacket Red",
+      "sku": "TERN-R",
+      "gtin13": "4006381333931",
+      "offers": {"@type": "Offer", "price": "89.00", "priceCurrency": "EUR", "availability": "InStock"}
+    },
+    {
+      "@type": "Product",
+      "@id": "https://shop.example.org/p/tern#blue",
+      "sku": "TERN-B",
+      "offers": {"@type": "Offer", "price": "89.00", "priceCurrency": "EUR", "availability": "OutOfStock"}
+    }
+  ]
+}
+</script>
+</head>
+<body><h1>Tern Jacket</h1></body>
+</html>
