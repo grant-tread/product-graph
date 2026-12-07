@@ -104,7 +104,11 @@ test('graphId matches the id the graph store gives the product', () => {
   let checked = 0;
   for (const t of buildTasks(shipped)) {
     const page = pages.find((p) => p.id === t.pageIds[0])!;
-    if (page.profile === 'og') continue; // og pages carry no GTIN, so they get another id
+    // og pages carry no GTIN, so they get another id; gtin tasks never point at one (unless every offer is og)
+    if (page.profile === 'og') {
+      assert.notEqual(t.family, 'gtin', t.id);
+      continue;
+    }
     const graphs = captureToGraphs({ url: page.url, capturedAt: page.capturedAt, contentType: 'text/html', body: page.html });
     const productIds = graphs.flatMap((g) => g.nodes.filter((n) => n.type === 'Product').map((n) => n.id));
     assert.ok(productIds.includes(t.graphId), `${t.id}: ${t.graphId} not in ${productIds.join(',')}`);
@@ -115,4 +119,55 @@ test('graphId matches the id the graph store gives the product', () => {
 
 test('deterministic', () => {
   assert.deepEqual(buildTasks(shipped), buildTasks(shipped));
+});
+
+const GTIN_C = withCheck('200000000003');
+const GTIN_D = withCheck('200000000004');
+const GTIN_E = withCheck('200000000005');
+const extra = loadCatalog({
+  capturedAt: '2026-01-01T00:00:00.000Z',
+  shops: [{ host: 'one.example.com', name: 'Shop One' }, { host: 'two.example.org', name: 'Second Store' }, { host: 'three.example.net', name: 'Third Place' }],
+  products: [
+    { key: 'trio', name: 'Trio Lamp', brand: 'Acme', gtin: GTIN_C, mpn: 'T-1', description: 'A lamp', category: ['Home'],
+      offers: [offer('one.example.com', 'T1', '41.00', 'InStock', 'og'), offer('two.example.org', 'T2', '35.00', 'InStock', 'broken'), offer('three.example.net', 'T3', '38.00', 'PreOrder', 'microdata')] },
+    { key: 'twice', name: 'Twice Pan', brand: 'Acme', gtin: GTIN_D, mpn: 'P-1', description: 'A pan', category: ['Home'],
+      offers: [offer('one.example.com', 'P1', '12.00', 'InStock', 'broken'), offer('two.example.org', 'P2', '11.00', 'InStock', 'broken')] },
+    { key: 'allog', name: 'Only Og', brand: 'Acme', gtin: GTIN_E, mpn: 'O-1', description: 'An og item', category: ['Home'],
+      offers: [offer('one.example.com', 'O1', '3.50', 'InStock', 'og'), offer('two.example.org', 'O2', '4.50', 'InStock', 'og')] },
+  ],
+});
+const X = (id: string) => buildTasks(extra).find((t) => t.id === id)!;
+
+test('three-offer compare task in full', () => {
+  assert.deepEqual(X('compare:trio'), {
+    id: 'compare:trio', family: 'compare', question: 'Which shop sells Trio Lamp for the lowest price?',
+    productKey: 'trio', graphId: `product:gtin:0${GTIN_C}`,
+    pageIds: ['trio@one.example.com', 'trio@two.example.org', 'trio@three.example.net'],
+    expected: [['41.00'], ['35.00'], ['38.00']], distractors: ['40.00'],
+  });
+});
+
+test('every shipped compare task has one group per offer', () => {
+  const tasks = buildTasks(shipped);
+  for (const p of shipped.products) {
+    const t = tasks.find((x) => x.id === `compare:${p.key}`);
+    if (p.offers.length < 2) assert.equal(t, undefined);
+    else assert.equal(t!.expected.length, p.offers.length);
+  }
+});
+
+test('two broken offers give two stale distractors in offer order', () => {
+  assert.deepEqual(X('compare:twice').distractors, ['17.00', '16.00']);
+  assert.deepEqual(X('compare:twice').expected, [['12.00'], ['11.00']]);
+});
+
+test('gtin task skips og first offers; all-og falls back to the first offer', () => {
+  assert.deepEqual(X('gtin:trio').pageIds, ['trio@two.example.org']);
+  assert.deepEqual(X('gtin:allog').pageIds, ['allog@one.example.com']);
+  assert.deepEqual(T('gtin:widget').pageIds, ['widget@one.example.com']);
+});
+
+test('graphId is a literal gtin id', () => {
+  assert.equal(GTIN_A, '2000000000015');
+  assert.equal(T('gtin:widget').graphId, 'product:gtin:02000000000015');
 });

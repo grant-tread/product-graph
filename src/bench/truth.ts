@@ -20,7 +20,8 @@ export function buildTasks(catalog: Catalog): readonly Task[] {
       ...perOffer('availability', (o) => `Is ${p.name} in stock at ${shopName.get(o.shop)}?`,
         (o) => [o.availability, AVAILABILITY_TEXT[o.availability]], () => []),
       { ...base, id: `gtin:${p.key}`, family: 'gtin', question: `What is the GTIN of ${p.name}?`,
-        pageIds: [pid(p.offers[0]!)], expected: [[p.gtin, '0' + p.gtin]], distractors: [] },
+        // og pages carry no GTIN, so ask the first page that does
+        pageIds: [pid(p.offers.find((o) => o.profile !== 'og') ?? p.offers[0]!)], expected: [[p.gtin, '0' + p.gtin]], distractors: [] },
     ];
     if (p.offers.length >= 2) tasks.push(compareTask(p, base, pid, stale));
     return tasks;
