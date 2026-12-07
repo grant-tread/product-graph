@@ -69,3 +69,55 @@ test('offer rules: thousands commas, bad price or currency dropped', () => {
 test('invalid input throws ValidationError', () => {
   assert.throws(() => extractProducts({ ...chair, url: 'nope' }), ValidationError);
 });
+
+const html = (...blocks: string[]): CaptureInput => ({ ...none, body: blocks.join('\n') });
+const ld = (json: unknown, attrs = 'type="application/ld+json"'): string => `<script ${attrs}>${JSON.stringify(json)}</script>`;
+const PRODUCT = { '@type': 'Product', name: 'P' };
+
+function timed(fn: () => unknown): void {
+  const t0 = performance.now();
+  fn();
+  assert.ok(performance.now() - t0 < 1000, 'took over 1000 ms');
+}
+
+test('hostile nesting does not throw', () => {
+  const deep = '['.repeat(10000) + '{"@type":"Product","name":"x"}' + ']'.repeat(10000);
+  timed(() => assert.deepEqual(jsonLdExtractor.extract({ ...chair, body: deep }), []));
+  const graph = '{"@graph":'.repeat(5000) + '{"@type":"Product","name":"x"}' + '}'.repeat(5000);
+  timed(() => assert.deepEqual(jsonLdExtractor.extract({ ...chair, body: graph }), []));
+});
+
+test('product inside the depth cap is found, past it skipped', () => {
+  const nest = (n: number): string => '['.repeat(n) + JSON.stringify(PRODUCT) + ']'.repeat(n);
+  assert.equal(jsonLdExtractor.extract({ ...chair, body: nest(10) }).length, 1);
+  assert.deepEqual(jsonLdExtractor.extract({ ...chair, body: nest(200) }), []);
+});
+
+test('hostile HTML scans in linear time', () => {
+  const bodies = [
+    '<script type=x '.repeat(100000),
+    '<script ' + 'type="application/ld+json" '.repeat(100000),
+    '<script type="application/ld+json">'.repeat(30000),
+  ];
+  for (const body of bodies) timed(() => assert.deepEqual(jsonLdExtractor.extract({ ...none, body }), []));
+});
+
+test('only a real type attribute matches', () => {
+  assert.deepEqual(jsonLdExtractor.extract(html(ld(PRODUCT, 'data-type="application/ld+json"'))), []);
+  for (const attrs of ["type='application/ld+json'", 'TYPE="application/ld+json"', 'type=application/ld+json', 'id=a type="application/ld+json" defer']) {
+    assert.equal(jsonLdExtractor.extract(html(ld(PRODUCT, attrs))).length, 1, attrs);
+  }
+});
+
+test('description cut to 2000, no-name product skipped', () => {
+  const body = JSON.stringify([{ ...PRODUCT, description: 'a'.repeat(3000) }, { '@type': 'Product', name: '  ' }]);
+  const out = jsonLdExtractor.extract({ ...chair, body });
+  assert.equal(out.length, 1);
+  assert.equal(out[0]!.description!.length, 2000);
+});
+
+test('images: {url} objects resolved, non-http and duplicates dropped', () => {
+  const image = [{ '@type': 'ImageObject', url: '/a.jpg' }, 'https://chairs.example.org/a.jpg', 'ftp://x/y.jpg', 'data:image/png;base64,AA', { url: 'b.jpg' }];
+  const r = jsonLdExtractor.extract({ ...chair, body: JSON.stringify({ ...PRODUCT, image }) })[0]!;
+  assert.deepEqual(r.images, ['https://chairs.example.org/a.jpg', 'https://chairs.example.org/products/b.jpg']);
+});

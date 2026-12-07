@@ -5,7 +5,11 @@ import { validateProductRecord } from '../validate.ts';
 
 type Obj = { readonly [key: string]: unknown };
 
-const SCRIPT_RE = /<script\b[^>]*\btype\s*=\s*(?:"application\/ld\+json"|'application\/ld\+json')[^>]*>([\s\S]*?)<\/script\s*>/gi;
+const SCRIPT_OPEN_RE = /<script(?=[\s>/])/gi;
+const SCRIPT_CLOSE_RE = /<\/script/gi;
+const LD_TYPE_RE = /\stype\s*=\s*(?:"application\/ld\+json"|'application\/ld\+json'|application\/ld\+json(?![^\s>/]))/i;
+const MAX_TAG_LENGTH = 1000;
+const MAX_DEPTH = 64;
 const GTIN_KEYS = ['gtin', 'gtin14', 'gtin13', 'gtin12', 'gtin8'] as const;
 const MAX_DESCRIPTION = 2000;
 
@@ -112,11 +116,21 @@ function productOf(p: Obj, input: CaptureInput): ProductRecord | null {
   };
 }
 
-function findProducts(node: unknown): readonly Obj[] {
-  if (Array.isArray(node)) return node.flatMap(findProducts);
-  if (!isObj(node)) return [];
-  const here = hasType(node, 'Product') ? [node] : [];
-  return [...here, ...findProducts(own(node, '@graph'))];
+// Iterative walk (hostile nesting must not overflow the stack); nodes deeper than MAX_DEPTH are skipped.
+function findProducts(root: unknown): readonly Obj[] {
+  const found: Obj[] = [];
+  const stack: Array<readonly [unknown, number]> = [[root, 0]];
+  for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
+    const [node, depth] = top;
+    if (depth > MAX_DEPTH) continue;
+    if (Array.isArray(node)) {
+      for (let i = node.length - 1; i >= 0; i--) stack.push([node[i], depth + 1]);
+    } else if (isObj(node)) {
+      if (hasType(node, 'Product')) found.push(node);
+      stack.push([own(node, '@graph'), depth + 1]);
+    }
+  }
+  return found;
 }
 
 function parseJson(text: string): unknown {
@@ -127,9 +141,32 @@ function parseJson(text: string): unknown {
   }
 }
 
+// Linear scan: each regex only moves forward, and the next '>' is cached so a run of unterminated openers costs O(n) total.
+function ldScriptBodies(html: string): readonly string[] {
+  const bodies: string[] = [];
+  let pos = 0;
+  let gt = -2; // cached index of next '>' (-1: none left)
+  for (;;) {
+    SCRIPT_OPEN_RE.lastIndex = pos;
+    const open = SCRIPT_OPEN_RE.exec(html);
+    if (open === null) break;
+    const start = open.index;
+    if (gt !== -1 && gt < start) gt = html.indexOf('>', start);
+    if (gt === -1) break;
+    pos = start + 7;
+    if (gt - start > MAX_TAG_LENGTH || !LD_TYPE_RE.test(html.slice(start + 7, gt))) continue;
+    SCRIPT_CLOSE_RE.lastIndex = gt + 1;
+    const close = SCRIPT_CLOSE_RE.exec(html);
+    if (close === null) break;
+    bodies.push(html.slice(gt + 1, close.index));
+    pos = close.index;
+  }
+  return bodies;
+}
+
 function documents(input: CaptureInput): readonly unknown[] {
   if (input.contentType === 'application/json') return [parseJson(input.body)];
-  return [...input.body.matchAll(SCRIPT_RE)].map((m) => parseJson(m[1] ?? ''));
+  return ldScriptBodies(input.body).map(parseJson);
 }
 
 export const jsonLdExtractor: Extractor = {
