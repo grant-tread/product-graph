@@ -32,11 +32,6 @@ node src/cli.ts search lamp
 
 `test/e2e.test.ts` runs this flow, plus the chair JSON fixture and the no-product page.
 
-## Live capture
-
-The live-capture tool is not chosen yet. The `application/json` input path is where its
-output will land.
-
 ## Live capture (self-hosted Firecrawl)
 
 ```

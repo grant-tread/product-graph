@@ -17,7 +17,7 @@ function fake(res: Response | Error, calls: Call[] = []): typeof fetch {
   return (async (url: string, init: RequestInit) => {
     calls.push({ url, init });
     if (res instanceof Error) throw res;
-    return res.clone();
+    return res;
   }) as unknown as typeof fetch;
 }
 const ok = (data: unknown) => new Response(JSON.stringify({ success: true, data }), { status: 200 });
@@ -105,4 +105,65 @@ test('env parsing: defaults, overrides, rejects non-http url', () => {
 
 test('cli capture-url without a url is a usage error', () => {
   assert.throws(() => run(['capture-url']), /expected one url/);
+});
+
+test('api key is redacted from error body, statusText and network errors', async () => {
+  const cfg = { ...CFG, apiKey: KEY };
+  const cases = [
+    new Response(JSON.stringify({ success: false, error: `bad token Bearer ${KEY}` }), { status: 401 }),
+    new Response('{}', { status: 502, statusText: `gw ${KEY}` }),
+    new TypeError(`connect failed with ${KEY}`),
+  ];
+  for (const res of cases) {
+    const m = await msgOf(captureLive(URL_, cfg, fake(res), NOW));
+    assert.ok(!m.includes(KEY), m);
+    assert.ok(m.includes('***') || m.includes('HTTP 502'), m);
+  }
+});
+
+test('timeout env range is 1000..600000', () => {
+  for (const bad of ['0', '-1', 'NaN', '1e20', '600001', '999', '1.5', '2147483000']) {
+    assert.throws(() => firecrawlConfigFromEnv({ FIRECRAWL_TIMEOUT_MS: bad }), CaptureError, bad);
+  }
+  assert.equal(firecrawlConfigFromEnv({ FIRECRAWL_TIMEOUT_MS: '1000' }).timeoutMs, 1000);
+  assert.equal(firecrawlConfigFromEnv({ FIRECRAWL_TIMEOUT_MS: '600000' }).timeoutMs, 600000);
+  assert.equal(firecrawlConfigFromEnv({}).timeoutMs, 60000);
+});
+
+test('multi-line firecrawl error becomes one line', async () => {
+  const res = new Response(JSON.stringify({ success: false, error: 'a\nb\r\nc\t\td' }), { status: 200 });
+  const m = await msgOf(captureLive(URL_, CFG, fake(res), NOW));
+  assert.ok(!/[\r\n]/.test(m));
+  assert.match(m, /a b c d$/);
+});
+
+test('streamed body without content-length is cut off near 10 MB', async () => {
+  let pulled = 0;
+  const chunk = new Uint8Array(1024 * 1024);
+  const stream = new ReadableStream<Uint8Array>({
+    pull(c) {
+      pulled++;
+      if (pulled > 100) c.close();
+      else c.enqueue(chunk);
+    },
+  });
+  const m = await msgOf(captureLive(URL_, CFG, fake(new Response(stream, { status: 200 })), NOW));
+  assert.match(m, /too large/);
+  assert.ok(pulled <= 14, `pulled ${pulled} chunks`);
+});
+
+test('an AbortSignal is passed to fetch', async () => {
+  const calls: Call[] = [];
+  await captureLive(URL_, CFG, fake(ok({ rawHtml: LAMP }), calls), NOW);
+  assert.ok(calls[0]!.init.signal instanceof AbortSignal);
+});
+
+test('api url: query/fragment rejected, trailing slash fine', async () => {
+  for (const bad of ['http://h:3002/?x=1', 'http://h:3002/#f', 'http://h:3002?x=1']) {
+    assert.throws(() => firecrawlConfigFromEnv({ FIRECRAWL_API_URL: bad }), CaptureError, bad);
+  }
+  const cfg = firecrawlConfigFromEnv({ FIRECRAWL_API_URL: 'http://h:3002/' });
+  const calls: Call[] = [];
+  await captureLive(URL_, cfg, fake(ok({ rawHtml: LAMP }), calls), NOW);
+  assert.equal(calls[0]!.url, 'http://h:3002/v2/scrape');
 });
