@@ -2,7 +2,8 @@ import { AVAILABILITY_TEXT, PROFILES } from './types.ts';
 import type { Catalog, CatalogOffer, CatalogProduct, CatalogShop, Page, Profile } from './types.ts';
 
 const STALE_DELTA_CENTS = 500n;
-const PRICE_RE = /^\d+\.\d{2}$/;
+const PRICE_RE = /^(0|[1-9]\d*)\.\d{2}$/;
+const HOST_RE = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 const CAPTURED_AT_RE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
 // bloated pages: visible text before the price and total HTML must reach these sizes (S6)
 const BLOAT_TEXT_BEFORE_PRICE = 33_000;
@@ -12,7 +13,7 @@ const BLOAT_TEXT_AFTER_PRICE = 20_000;
 export function stalePrice(price: string): string {
   if (!PRICE_RE.test(price)) throw new Error(`stalePrice: not a two-decimal price: ${price}`);
   const cents = BigInt(price.replace('.', '')) + STALE_DELTA_CENTS;
-  const s = cents.toString().padStart(3, '0');
+  const s = cents.toString();
   return `${s.slice(0, -2)}.${s.slice(-2)}`;
 }
 
@@ -24,7 +25,8 @@ function bad(msg: string): never {
   throw new Error(`catalog: ${msg}`);
 }
 const isRec = (v: unknown): v is { readonly [k: string]: unknown } => typeof v === 'object' && v !== null && !Array.isArray(v);
-const isText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== '';
+// Text must already be in the form visibleText gives back (collapsed whitespace, trimmed) and non-empty.
+const isText = (v: unknown): v is string => typeof v === 'string' && v !== '' && v === v.replace(/\s+/g, ' ').trim();
 
 function rec(v: unknown, what: string): { readonly [k: string]: unknown } {
   return isRec(v) ? v : bad(`${what} must be an object`);
@@ -70,10 +72,11 @@ function loadProduct(v: unknown, where: string, hosts: ReadonlySet<string>): Cat
   const gtin = text(p, 'gtin', where);
   if (!gtin13Valid(gtin)) bad(`${where}.gtin must be 13 digits with a valid check digit`);
   const category = list(p['category'], `${where}.category`);
-  if (!category.every(isText)) bad(`${where}.category must hold non-empty strings`);
+  if (!category.every((c) => isText(c) && !c.includes('>'))) bad(`${where}.category must hold clean strings without '>'`);
   const offers = list(p['offers'], `${where}.offers`).map((o, i) => loadOffer(o, `${where}.offers[${i}]`, hosts));
   if (offers.length === 0) bad(`${where}.offers must not be empty`);
   if (new Set(offers.map((o) => o.shop)).size !== offers.length) bad(`${where} has two offers from one shop`);
+  if (new Set(offers.map((o) => o.currency)).size !== 1) bad(`${where} offers must share one currency`);
   return {
     key, name: text(p, 'name', where), brand: text(p, 'brand', where), gtin,
     mpn: text(p, 'mpn', where), description: text(p, 'description', where),
@@ -101,7 +104,9 @@ export function loadCatalog(value: unknown): Catalog {
     const o = rec(s, `shops[${i}]`);
     return { host: text(o, 'host', `shops[${i}]`), name: text(o, 'name', `shops[${i}]`) };
   });
+  for (const s of shops) if (!HOST_RE.test(s.host)) bad(`shop host ${s.host} is not a valid host name`);
   uniqueBy(shops, (s) => s.host, 'shop host');
+  uniqueBy(shops, (s) => s.name, 'shop name');
   const hosts = new Set(shops.map((s) => s.host));
   const products = list(c['products'], 'products').map((p, i) => loadProduct(p, `products[${i}]`, hosts));
   uniqueBy(products, (p) => p.key, 'product key');
@@ -201,12 +206,12 @@ function microdataBody(x: Ctx): string {
 </main>`;
 }
 
-function plainBody(x: Ctx, trueFirst: boolean): string {
+function plainBody(x: Ctx): string {
   const { product: p, offer: o, shop } = x;
   const price = `<p class="price">${o.price} ${o.currency}</p>`;
   const stock = `<p>${AVAILABILITY_TEXT[o.availability]}</p>`;
   const rest = `<p>${esc(p.description)}</p>\n<p>Reference ${esc(o.sku)}</p>`;
-  return `<main>\n<h1>${esc(p.name)}</h1>\n<p>Sold by ${esc(shop.name)}</p>\n${trueFirst ? `${price}\n${stock}` : `${stock}\n${price}`}\n${rest}\n</main>`;
+  return `<main>\n<h1>${esc(p.name)}</h1>\n<p>Sold by ${esc(shop.name)}</p>\n${price}\n${stock}\n${rest}\n</main>`;
 }
 
 function renderOne(catalog: Catalog, product: CatalogProduct, offer: CatalogOffer, seed: number): Page {
@@ -218,12 +223,12 @@ function renderOne(catalog: Catalog, product: CatalogProduct, offer: CatalogOffe
   let body: string;
   if (offer.profile === 'og') {
     head = ogMetas(x);
-    body = plainBody(x, true);
+    body = plainBody(x);
   } else if (offer.profile === 'microdata') {
     body = microdataBody(x);
   } else {
     head = jsonLdBlock(x);
-    body = plainBody(x, true);
+    body = plainBody(x);
     if (offer.profile === 'bloated') {
       body = `<nav>\n${boilerplate(seed, BLOAT_TEXT_BEFORE_PRICE)}\n</nav>\n${body}\n<footer>\n${boilerplate(seed + 1, BLOAT_TEXT_AFTER_PRICE)}\n</footer>`;
     }

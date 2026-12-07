@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { loadCatalog, pageId, renderPages, stalePrice } from '../src/bench/corpus.ts';
-import { estTokens, priceIndex, visibleText } from '../src/bench/tokens.ts';
+import { estTokens, jsonLdText, priceIndex, visibleText } from '../src/bench/tokens.ts';
 import { AVAILABILITY_TEXT } from '../src/bench/types.ts';
 import type { Catalog } from '../src/bench/types.ts';
 import { extractProducts } from '../src/extract/index.ts';
@@ -15,43 +15,82 @@ const clone = (): any => structuredClone(raw);
 const capture = (p: { url: string; capturedAt: string; html: string }) =>
   ({ url: p.url, capturedAt: p.capturedAt, contentType: 'text/html', body: p.html }) as const;
 
-test('shipped catalog meets the S6 content rules', () => {
+test('shipped catalog meets every S6 contents rule', () => {
   assert.equal(catalog.shops.length, 3);
+  assert.deepEqual(catalog.shops.map((x) => x.host.split('.').pop()).sort(), ['com', 'net', 'org']);
+  assert.ok(catalog.shops.every((x) => /\.example\.(com|org|net)$/.test(x.host)));
   assert.ok(catalog.products.length >= 12);
   const counts: Record<string, number> = {};
   const currencies = new Set<string>();
+  let eurProducts = 0;
+  let cheapestNotFirst = 0;
   for (const p of catalog.products) {
     assert.ok(p.offers.length >= 2 && p.offers.length <= 3);
+    assert.match(p.gtin, /^2\d{12}$/);
     for (const o of p.offers) {
       counts[o.profile] = (counts[o.profile] ?? 0) + 1;
       currencies.add(o.currency);
     }
+    if (p.offers.every((o) => o.currency === 'EUR')) eurProducts++;
+    const prices = p.offers.map((o) => o.price);
+    if (prices.some((x) => comparePrice(x, prices[0]!) < 0)) cheapestNotFirst++;
   }
   for (const k of ['jsonld', 'microdata', 'og', 'bloated']) assert.ok(counts[k]! >= 3, k);
   assert.equal(counts['broken'], 3);
   assert.ok(currencies.has('USD') && currencies.has('EUR'));
+  assert.ok(eurProducts >= 3);
+  assert.ok(cheapestNotFirst >= 4);
 });
 
 test('loadCatalog rejects each rule', () => {
   const cases: ReadonlyArray<readonly [string, (c: any) => void, RegExp]> = [
-    ['shape: not an object', () => {}, /object/],
     ['duplicate product key', (c) => { c.products[1].key = c.products[0].key; }, /duplicate product key/],
     ['duplicate shop host', (c) => { c.shops[1].host = c.shops[0].host; }, /duplicate shop host/],
+    ['duplicate shop name', (c) => { c.shops[1].name = c.shops[0].name; }, /duplicate shop name/],
+    ['host with a space', (c) => { c.shops[0].host = 'bad host'; }, /host/],
+    ['host without a dot', (c) => { c.shops[0].host = 'localhost'; }, /host/],
+    ['host in capitals', (c) => { c.shops[0].host = 'Alpine.example.com'; }, /host/],
     ['unknown offer shop', (c) => { c.products[0].offers[0].shop = 'nope.example.com'; }, /not a catalog shop/],
     ['two offers one shop', (c) => { c.products[0].offers[1].shop = c.products[0].offers[0].shop; }, /one shop/],
     ['bad gtin check digit', (c) => { c.products[0].gtin = c.products[0].gtin.slice(0, 12) + ((Number(c.products[0].gtin[12]) + 1) % 10); }, /check digit/],
+    ['14-digit gtin', (c) => { c.products[0].gtin = '40063810001305'; }, /gtin/],
     ['duplicate gtin', (c) => { c.products[1].gtin = c.products[0].gtin; }, /duplicate gtin/],
-    ['duplicate price', (c) => { c.products[0].offers[1].price = c.products[0].offers[0].price; }, /duplicate price/],
+    ['duplicate price within a product', (c) => { c.products[0].offers[1].price = c.products[0].offers[0].price; }, /duplicate price/],
+    ["price equal to another product's price", (c) => { c.products[1].offers[0].price = c.products[0].offers[0].price; }, /duplicate price/],
     ['stale price equals a price', (c) => { c.products[0].offers[1].price = stalePrice(c.products[0].offers[0].price); }, /stalePrice/],
-    ['capturedAt without ms', (c) => { c.capturedAt = '2026-01-15T12:00:00Z'; }, /capturedAt/],
-    ['capturedAt impossible date', (c) => { c.capturedAt = '2026-13-45T12:00:00.000Z'; }, /capturedAt/],
-    ['bad price shape', (c) => { c.products[0].offers[0].price = '59'; }, /price/],
+    ['price equal to stale of another product', (c) => { c.products[1].offers[0].price = stalePrice(c.products[0].offers[0].price); }, /stalePrice/],
+    ['price with one decimal', (c) => { c.products[0].offers[0].price = '59.0'; }, /price/],
+    ['price without decimals', (c) => { c.products[0].offers[0].price = '59'; }, /price/],
+    ['price with a leading zero', (c) => { c.products[0].offers[0].price = '059.00'; }, /price/],
+    ['capturedAt without ms', (c) => { c.capturedAt = '2026-01-01T00:00:00Z'; }, /capturedAt/],
+    ['capturedAt impossible date', (c) => { c.capturedAt = '2026-02-30T00:00:00.000Z'; }, /capturedAt/],
+    ['lower-case currency', (c) => { for (const o of c.products[0].offers) o.currency = 'usd'; }, /currency/],
+    ['empty offers', (c) => { c.products[0].offers = []; }, /offers/],
+    ['mixed currencies in a product', (c) => { c.products[0].offers[1].currency = c.products[0].offers[0].currency === 'USD' ? 'EUR' : 'USD'; }, /currency/],
     ['bad availability', (c) => { c.products[0].offers[0].availability = 'Gone'; }, /availability/],
     ['bad profile', (c) => { c.products[0].offers[0].profile = 'xml'; }, /profile/],
-    ['bad key', (c) => { c.products[0].key = 'Bad Key'; }, /key/],
+    ['key with a space', (c) => { c.products[0].key = 'ok key'; }, /key/],
+    ['key in capitals', (c) => { c.products[0].key = 'Ok'; }, /key/],
+    ['blank name', (c) => { c.products[0].name = '  '; }, /name/],
+    ['name with a double space', (c) => { c.products[0].name = 'A  B'; }, /name/],
+    ['name with surrounding space', (c) => { c.products[0].name = ' A B'; }, /name/],
+    ['name with a tab', (c) => { c.products[0].name = 'A\tB'; }, /name/],
+    ['name with U+2028', (c) => { c.products[0].name = 'A\u2028B'; }, /name/],
+    ['brand with a double space', (c) => { c.products[0].brand = 'A  B'; }, /brand/],
+    ['mpn with a double space', (c) => { c.products[0].mpn = 'A  B'; }, /mpn/],
+    ['sku with a double space', (c) => { c.products[0].offers[0].sku = 'A  B'; }, /sku/],
+    ['description with a double space', (c) => { c.products[0].description = 'A  B'; }, /description/],
+    ['category item with a double space', (c) => { c.products[0].category = ['A  B']; }, /category/],
+    ['shop name with a double space', (c) => { c.shops[0].name = 'A  B'; }, /name/],
+    ['category item with >', (c) => { c.products[0].category = ['A > B']; }, /category/],
+    ['category item not a string', (c) => { c.products[0].category = [1]; }, /category/],
+    ['missing offer sku', (c) => { delete c.products[0].offers[0].sku; }, /sku/],
+    ['missing shop name', (c) => { delete c.shops[0].name; }, /name/],
+    ['missing description', (c) => { delete c.products[0].description; }, /description/],
+    ['products not an array', (c) => { c.products = {}; }, /products/],
   ];
-  assert.throws(() => loadCatalog(null), /object/);
-  for (const [label, mutate, re] of cases.slice(1)) {
+  for (const bad of [null, [], 'x', 5]) assert.throws(() => loadCatalog(bad), /object/);
+  for (const [label, mutate, re] of cases) {
     const c = clone();
     mutate(c);
     assert.throws(() => loadCatalog(c), re, label);
@@ -62,6 +101,9 @@ test('stalePrice', () => {
   assert.equal(stalePrice('59.00'), '64.00');
   assert.equal(stalePrice('0.99'), '5.99');
   assert.equal(stalePrice('1999.95'), '2004.95');
+  assert.equal(stalePrice('0.00'), '5.00');
+  assert.throws(() => stalePrice('59.0'));
+  assert.throws(() => stalePrice('059.00'));
   assert.equal(pageId('k', 'h.example.com'), 'k@h.example.com');
 });
 
@@ -138,23 +180,107 @@ test('bloated pages meet both size rules', () => {
   }
 });
 
-test('a name with < & and " renders escaped and still extracts', () => {
-  const name = 'Tom & "Jerry" <b>Kettle</b>';
-  const c = clone();
-  c.products[0].name = name;
-  // one product per profile so every renderer is exercised
-  for (const [i, profile] of (['jsonld', 'microdata', 'og'] as const).entries()) c.products[0].offers[i].profile = profile;
-  const rendered = renderPages(loadCatalog(c)).slice(0, 3);
+const NASTY = `<b>x</b> & "q" 'a'`;
+
+function fixGtin(g: string): string {
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(g[i]) * (i % 2 === 0 ? 1 : 3);
+  return g.slice(0, 12) + String((10 - (sum % 10)) % 10);
+}
+
+/** Explicit catalog: five single-offer products, one per profile, with hostile text in every field. */
+function nastyCatalog(): Catalog {
+  const profiles = ['jsonld', 'microdata', 'og', 'bloated', 'broken'];
+  return loadCatalog({
+    capturedAt: '2026-01-15T12:00:00.000Z',
+    shops: [
+      { host: 'one.example.com', name: `${NASTY} one` },
+      { host: 'two.example.org', name: `${NASTY} two` },
+    ],
+    products: profiles.map((profile, i) => ({
+      key: `nasty-${i}`, name: `${NASTY} name ${i}`, brand: `${NASTY} brand`, mpn: `${NASTY} mpn`,
+      gtin: fixGtin(`20000000000${i}0`), description: `${NASTY} description`, category: ['Kit & "q"', `Sub 'a' ${i}`],
+      offers: [{
+        shop: i % 2 === 0 ? 'one.example.com' : 'two.example.org', sku: `${NASTY} sku ${i}`,
+        price: `${20 + i}.50`, currency: 'USD', availability: 'InStock', profile,
+      }],
+    })),
+  });
+}
+
+test('hostile text is escaped in every field and profile, and still extracts', () => {
+  const nc = nastyCatalog();
+  const rendered = renderPages(nc);
+  assert.equal(rendered.length, 5);
   for (const page of rendered) {
-    assert.ok(!page.html.includes('<b>Kettle'), page.profile);
-    assert.ok(!page.html.includes('Tom & "Jerry"'), page.profile);
-    assert.equal(extractProducts(capture(page))[0]!.name, name, page.profile);
-    assert.ok(visibleText(page.html).includes(name), page.profile);
+    const p = nc.products.find((x) => x.key === page.productKey)!;
+    const shop = nc.shops.find((x) => x.host === page.shop)!;
+    const outsideLd = page.html.replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/g, '');
+    assert.ok(!outsideLd.includes('<b>') && !outsideLd.includes('</b>'), `${page.id} raw tag`);
+    assert.ok(!/&(?!amp;|lt;|gt;|quot;|#39;)/.test(outsideLd), `${page.id} bare ampersand`);
+    assert.ok(outsideLd.includes('&amp;'), page.id);
+    assert.ok(outsideLd.includes('&lt;b&gt;x&lt;/b&gt;'), page.id);
+    assert.ok(!outsideLd.includes('"q"'), `${page.id} raw quotes`);
+    if (page.profile !== 'og' && page.profile !== 'microdata') {
+      const ld = jsonLdText(page.html);
+      assert.ok(ld.startsWith('{') && !ld.includes('<'), page.id);
+      assert.equal(JSON.parse(ld).name, p.name);
+    }
+    const text = visibleText(page.html);
+    assert.ok(text.includes(p.name), page.id);
+    assert.ok(text.includes(shop.name), page.id);
+    const r = extractProducts(capture(page))[0]!;
+    assert.equal(r.name, p.name, page.id);
+    assert.equal(r.sku, p.offers[0]!.sku, page.id);
+    assert.equal(r.offers[0]!.seller, shop.name, page.id);
+    if (page.profile !== 'og') {
+      assert.equal(r.brand, p.brand, page.id);
+      assert.equal(r.mpn, p.mpn, page.id);
+      assert.equal(r.description, p.description, page.id);
+      assert.deepEqual(r.category, p.category, page.id);
+    }
   }
-  assert.ok(!rendered[0]!.html.includes('<b>'));
 });
 
-test('catalog type is usable', () => {
-  const c: Catalog = catalog;
-  assert.equal(c.products.length, 12);
+test('JSON-LD of jsonld, bloated and broken pages has the specified shape', () => {
+  const ldPages = pages.filter((p) => ['jsonld', 'bloated', 'broken'].includes(p.profile));
+  assert.ok(ldPages.length >= 9);
+  for (const page of ldPages) {
+    const p = catalog.products.find((x) => x.key === page.productKey)!;
+    const o = p.offers.find((x) => x.shop === page.shop)!;
+    const ld = JSON.parse(jsonLdText(page.html));
+    assert.equal(ld['@type'], 'Product');
+    assert.equal(ld.gtin13, p.gtin);
+    assert.equal(ld.name, p.name);
+    assert.equal(ld.sku, o.sku);
+    assert.equal(ld.mpn, p.mpn);
+    assert.equal(ld.description, p.description);
+    assert.equal(ld.brand.name, p.brand);
+    assert.deepEqual(ld.category.split(' > '), p.category);
+    assert.equal(ld.offers['@type'], 'Offer');
+    assert.equal(ld.offers.priceCurrency, o.currency);
+    assert.equal(ld.offers.availability, `https://schema.org/${o.availability}`);
+    assert.equal(ld.offers.seller.name, catalog.shops.find((x) => x.host === page.shop)!.name);
+    assert.equal(ld.offers.url, page.url);
+    assert.equal(ld.offers.price, page.profile === 'broken' ? stalePrice(o.price) : o.price);
+  }
+});
+
+test('extracted sku, seller, url, description and category per profile', () => {
+  for (const page of pages) {
+    const p = catalog.products.find((x) => x.key === page.productKey)!;
+    const o = p.offers.find((x) => x.shop === page.shop)!;
+    const shop = catalog.shops.find((x) => x.host === page.shop)!;
+    const r = extractProducts(capture(page))[0]!;
+    assert.equal(r.sku, o.sku, page.id);
+    assert.equal(r.offers[0]!.seller, shop.name, page.id);
+    assert.equal(r.offers[0]!.url, page.url, page.id);
+    if (page.profile === 'og') {
+      assert.equal(r.description, null, page.id);
+      assert.deepEqual(r.category, [], page.id);
+    } else {
+      assert.equal(r.description, p.description, page.id);
+      assert.deepEqual(r.category, p.category, page.id);
+    }
+  }
 });
