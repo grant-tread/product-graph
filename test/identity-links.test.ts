@@ -64,7 +64,7 @@ test('punctuation-only mpn is junk', () => {
   const r = rec({ gtin: G, sku: 'AUR-1', brand: 'Lumina', mpn: '---' });
   assert.deepEqual(identityLinks(r), [{ alias: s, target: g }]);
   assert.equal(productId(r), g);
-  assert.match(productId(rec({ brand: 'Lumina', mpn: '---' })), /^product:mpn:lumina:h[0-9a-f]{16}$/);
+  assert.match(productId(rec({ brand: 'Lumina', mpn: '---' })), /^product:url:/);
 });
 
 test('brand slugging to a hash still keys m the same as productId', () => {
@@ -79,7 +79,24 @@ test('junk mpn behaves as if there were no m key', () => {
   assert.deepEqual(identityLinks(rec({ gtin: G, sku: 'AUR-1', ...junk })), [{ alias: s, target: g }]);
   assert.deepEqual(identityLinks(rec({ sku: 'AUR-1', ...junk })), []);
   assert.deepEqual(identityLinks(rec({ gtin: G, ...junk })), []);
-  assert.equal(productId(rec(junk)), 'product:mpn:lumina:n-a');
+  assert.match(productId(rec(junk)), /^product:url:/);
   assert.deepEqual(identityLinks(rec({ sku: 'AUR-1', brand: 'Lumina', mpn: 'AB' })), []);
   assert.equal(identityLinks(rec({ sku: 'AUR-1', brand: 'Lumina', mpn: 'ABC' })).length, 1);
+});
+
+test('a junk mpn does not form a product id', () => {
+  const url = (u: string) => ({ source: { url: u, capturedAt: '2026-11-01T10:00:00.000Z', extractor: 'jsonld' as const } });
+  for (const mpn of ['N/A', 'AB', '---']) {
+    const a = productId(rec({ brand: 'Lumina', mpn, ...url('https://shop.example.com/a') }));
+    const b = productId(rec({ brand: 'Lumina', mpn, ...url('https://shop.example.com/b') }));
+    assert.notEqual(a, b, mpn);
+    assert.match(a, /^product:url:/);
+    assert.match(b, /^product:url:/);
+    const sa = productId(rec({ brand: 'Lumina', mpn, sku: 'S1', ...url('https://shop.example.com/a') }));
+    const sb = productId(rec({ brand: 'Lumina', mpn, sku: 'S2', ...url('https://shop.example.com/b') }));
+    assert.equal(sa, 'product:sku:shop.example.com:s1');
+    assert.equal(sb, 'product:sku:shop.example.com:s2');
+    assert.equal(productId(rec({ gtin: G, brand: 'Lumina', mpn })), g);
+  }
+  assert.equal(productId(rec({ brand: 'Lumina', mpn: 'ATL-100' })), m);
 });
