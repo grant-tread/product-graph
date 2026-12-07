@@ -57,33 +57,45 @@ function parseAttrs(s: string, from: number): { attrs: Map<string, string>; end:
 /** Linear single-pass scan; each step advances the cursor, so no input is rescanned. */
 function readMetas(s: string): readonly Meta[] {
   const metas: Meta[] = [];
+  let seen = 0;
   let i = s.indexOf('<');
-  while (i !== -1 && metas.length < MAX_META) {
+  while (i !== -1 && seen < MAX_META) {
     if (s.startsWith('<!--', i)) {
-      const e = s.indexOf('-->', i + 4);
-      if (e === -1) break;
-      i = s.indexOf('<', e + 3);
+      if (s.startsWith('<!-->', i)) i += 5;
+      else if (s.startsWith('<!--->', i)) i += 6;
+      else {
+        const e = s.indexOf('-->', i + 4);
+        if (e === -1) break;
+        i = e + 3;
+      }
+      i = s.indexOf('<', i);
       continue;
     }
-    const skipped = SKIPPED.find((n) => tagNameAt(s, i + 1, n) !== -1);
-    if (skipped !== undefined) {
-      let j = s.indexOf('</', i + 1);
-      while (j !== -1 && tagNameAt(s, j + 2, skipped) === -1) j = s.indexOf('</', j + 2);
-      if (j === -1) break;
-      i = s.indexOf('<', j + 2);
-      continue;
-    }
-    const nameEnd = tagNameAt(s, i + 1, 'meta');
-    if (nameEnd === -1) {
+    const c1 = s.charAt(i + 1).toLowerCase();
+    if (c1 < 'a' || c1 > 'z') {
       i = s.indexOf('<', i + 1);
       continue;
     }
-    const parsed = parseAttrs(s, nameEnd);
+    let ne = i + 1;
+    while (ne < s.length && !isDelim(s.charAt(ne))) ne++;
+    const tag = s.slice(i + 1, ne).toLowerCase();
+    // Every real tag's attributes are parsed so quoted values stay opaque.
+    const parsed = parseAttrs(s, ne);
     if (parsed === null) break; // unterminated tag swallows the rest of the document
-    const key = (parsed.attrs.get('property') ?? parsed.attrs.get('name'))?.trim().toLowerCase();
-    const content = parsed.attrs.get('content');
-    if (key && content !== undefined) metas.push({ key, content });
-    i = s.indexOf('<', parsed.end);
+    i = parsed.end;
+    if (tag === 'meta') {
+      seen++;
+      const prop = parsed.attrs.get('property')?.trim();
+      const key = (prop ? prop : parsed.attrs.get('name')?.trim())?.toLowerCase();
+      const content = parsed.attrs.get('content');
+      if (key && content !== undefined) metas.push({ key, content });
+    } else if ((SKIPPED as readonly string[]).includes(tag)) {
+      let j = s.indexOf('</', i);
+      while (j !== -1 && tagNameAt(s, j + 2, tag) === -1) j = s.indexOf('</', j + 2);
+      if (j === -1) break;
+      i = j + 2;
+    }
+    i = s.indexOf('<', i);
   }
   return metas;
 }
