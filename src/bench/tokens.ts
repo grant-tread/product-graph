@@ -2,30 +2,132 @@ import type { ProductRecord } from '../types.ts';
 import { decodeEntities } from '../extract/normalize.ts';
 import { comparePrice, isPrice } from '../price.ts';
 
-// One left-to-right scan so a comment marker inside a script (or a script tag inside a comment) is handled
-// the way a browser tokenizer would. Unclosed comments and elements run to the end of the input.
+// Elements whose whole content is hidden from a non-rendering reader.
 // shortcut: nested <svg>/<template> of the same name end at the first close tag; fine for product pages.
-const HIDDEN_RE = /<!--[\s\S]*?(?:-->|$)|<(script|style|template|svg)(?=[\s/>]|$)[\s\S]*?(?:<\/\1\s*>|$)/gi;
-const TAG_RE = /<[!?/]?[a-zA-Z][^>]*>/g;
-const SCRIPT_RE = /<script(?=[\s/>])([^>]*)>([\s\S]*?)<\/script\s*>/gi;
+const RAW = new Set(['script', 'style', 'template', 'svg']);
+// Inline elements: their tags are removed with nothing, so `<span>59</span><sup>.99</sup>` reads `59.99`.
+const INLINE = new Set([
+  'a', 'abbr', 'b', 'bdi', 'bdo', 'cite', 'code', 'data', 'del', 'dfn', 'em', 'font', 'i', 'ins', 'kbd',
+  'mark', 'q', 's', 'samp', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u', 'var',
+]);
+// `</name` followed by whitespace, `/` or `>`; one global search per element keeps the scan linear.
+const CLOSE_RE: { readonly [name: string]: RegExp } = {
+  script: /<\/script(?=[\s/>])/gi,
+  style: /<\/style(?=[\s/>])/gi,
+  template: /<\/template(?=[\s/>])/gi,
+  svg: /<\/svg(?=[\s/>])/gi,
+};
 // Same rule as src/extract/jsonld.ts (not exported there).
 const LD_TYPE_RE = /\stype\s*=\s*(?:"application\/ld\+json"|'application\/ld\+json'|application\/ld\+json(?![^\s>/]))/i;
 const NUMBER_RE = /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g;
+const LETTER_OR_DIGIT_RE = /[\p{L}\p{N}]/u;
+const DIGIT_RE = /[0-9]/;
+
+interface Tag {
+  readonly name: string;     // lower case
+  readonly close: boolean;
+  readonly attrs: string;    // text between the name and `>`
+  readonly end: number;      // index after `>`, or html.length when unclosed
+  readonly closed: boolean;  // a `>` was found
+}
+
+type Token =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'tag'; readonly tag: Tag }
+  // A hidden element; body is null when the open tag or the element is unclosed (it ran to the end).
+  | { readonly kind: 'raw'; readonly tag: Tag; readonly body: string | null };
+
+const isSpace = (c: string | undefined): boolean => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
+const isLetter = (c: string | undefined): boolean => c !== undefined && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'));
+
+/** html[lt] is '<'. A tag is `<`, `</`, `<!` or `<?` then a letter, up to the next `>` outside a quoted value. */
+function readTag(html: string, lt: number): Tag | null {
+  const marker = html[lt + 1];
+  const prefixed = marker === '/' || marker === '!' || marker === '?';
+  let i = lt + (prefixed ? 2 : 1);
+  if (!isLetter(html[i])) return null;
+  const nameStart = i;
+  while (i < html.length && !isSpace(html[i]) && html[i] !== '/' && html[i] !== '>') i++;
+  const name = html.slice(nameStart, i).toLowerCase();
+  const attrStart = i;
+  let quote = '';
+  let prev = '';
+  for (; i < html.length; i++) {
+    const c = html[i]!;
+    if (quote !== '') {
+      if (c === quote) { quote = ''; prev = c; }
+      continue;
+    }
+    if (c === '>') return { name, close: marker === '/', attrs: html.slice(attrStart, i), end: i + 1, closed: true };
+    if ((c === '"' || c === "'") && prev === '=') quote = c;
+    if (!isSpace(c)) prev = c;
+  }
+  return { name, close: marker === '/', attrs: html.slice(attrStart), end: html.length, closed: false };
+}
+
+/** Start and end (after `>`) of the close tag of `name` at or after `from`, or null. */
+function findClose(html: string, name: string, from: number): { readonly start: number; readonly end: number } | null {
+  const re = CLOSE_RE[name]!;
+  re.lastIndex = from;
+  const m = re.exec(html);
+  if (m === null) return null;
+  const gt = html.indexOf('>', m.index);
+  return { start: m.index, end: gt === -1 ? html.length : gt + 1 };
+}
+
+function isWholeElement(html: string, tag: Tag): boolean {
+  return tag.name === 'svg' && tag.closed && html[tag.end - 2] === '/';
+}
+
+/** One linear left-to-right pass. Comments yield nothing; unclosed comments run to the end. */
+function* tokens(html: string): Generator<Token> {
+  let pos = 0;
+  let textStart = 0;
+  while (pos < html.length) {
+    const lt = html.indexOf('<', pos);
+    if (lt === -1) break;
+    if (html.startsWith('<!--', lt)) {
+      if (lt > textStart) yield { kind: 'text', text: html.slice(textStart, lt) };
+      const close = html.indexOf('-->', lt + 4);
+      pos = textStart = close === -1 ? html.length : close + 3;
+      continue;
+    }
+    const tag = readTag(html, lt);
+    if (tag === null) { pos = lt + 1; continue; }
+    if (lt > textStart) yield { kind: 'text', text: html.slice(textStart, lt) };
+    if (tag.close || !RAW.has(tag.name) || isWholeElement(html, tag)) {
+      yield { kind: 'tag', tag };
+      pos = textStart = tag.end;
+      continue;
+    }
+    const close = tag.closed ? findClose(html, tag.name, tag.end) : null;
+    yield { kind: 'raw', tag, body: close === null ? null : html.slice(tag.end, close.start) };
+    pos = textStart = close === null ? html.length : close.end;
+  }
+  if (textStart < html.length) yield { kind: 'text', text: html.slice(textStart) };
+}
 
 export function estTokens(s: string): number {
   return Math.ceil(s.length / 4);
 }
 
 export function visibleText(html: string): string {
-  const stripped = html.replace(HIDDEN_RE, '').replace(TAG_RE, ' ');
-  return decodeEntities(stripped).replace(/\s+/g, ' ').trim();
+  const parts: string[] = [];
+  for (const t of tokens(html)) {
+    if (t.kind === 'text') parts.push(t.text);
+    else if (t.kind === 'tag') parts.push(INLINE.has(t.tag.name) ? '' : ' ');
+  }
+  return decodeEntities(parts.join('')).replace(/\s+/g, ' ').trim();
 }
 
 export function jsonLdText(html: string): string {
-  return [...html.matchAll(SCRIPT_RE)]
-    .filter((m) => LD_TYPE_RE.test(m[1]!))
-    .map((m) => m[2]!.trim())
-    .join('\n');
+  const blocks: string[] = [];
+  for (const t of tokens(html)) {
+    if (t.kind !== 'raw' || t.tag.name !== 'script') continue;
+    if (t.body === null) break;
+    if (LD_TYPE_RE.test(t.tag.attrs)) blocks.push(t.body.trim());
+  }
+  return blocks.join('\n');
 }
 
 const isEmpty = (v: unknown): boolean => v === null || (Array.isArray(v) && v.length === 0);
@@ -43,10 +145,22 @@ export function productFile(records: readonly ProductRecord[]): string {
   })));
 }
 
+const isSeparator = (c: string | undefined): boolean => c === '.' || c === ',';
+
+/** A number is standalone unless glued to a word (`A59`) or part of a longer decimal (`59,95`, `1.299,00`). */
+function isStandalone(text: string, start: number, end: number): boolean {
+  const before = text[start - 1];
+  if (before !== undefined && LETTER_OR_DIGIT_RE.test(before)) return false;
+  if (isSeparator(before) && DIGIT_RE.test(text[start - 2] ?? '')) return false;
+  return !(isSeparator(text[end]) && DIGIT_RE.test(text[end + 1] ?? ''));
+}
+
 export function priceIndex(text: string, price: string): number {
   if (!isPrice(price)) return -1;
   for (const m of text.matchAll(NUMBER_RE)) {
-    if (comparePrice(m[0].replaceAll(',', ''), price) === 0) return m.index;
+    if (isStandalone(text, m.index, m.index + m[0].length) && comparePrice(m[0].replaceAll(',', ''), price) === 0) {
+      return m.index;
+    }
   }
   return -1;
 }
