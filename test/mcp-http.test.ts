@@ -198,6 +198,52 @@ test('a chunked body of MAX_BODY_BYTES + 1 gives 413 and the socket closes', asy
   assert.match(text, /connection: close/i);
 });
 
+/** Uploads `total` body bytes while reading, like a client that ignores the early 413; resolves once the socket closes. */
+async function streamBody(port: number, total: number, chunked: boolean): Promise<string> {
+  const sock = connect({ port, host: '127.0.0.1', allowHalfOpen: true }); // keeps writing after the server's FIN
+  let text = '';
+  sock.setEncoding('utf8');
+  sock.on('data', (c) => { text += c; });
+  sock.on('error', () => {});
+  const done = closed(sock);
+  const chunk = Buffer.alloc(64 * 1024, 0x20);
+  const frame = chunked ? Buffer.concat([Buffer.from(`${chunk.length.toString(16)}\r\n`), chunk, Buffer.from('\r\n')]) : chunk;
+  sock.write(head(chunked ? 'Transfer-Encoding: chunked\r\n' : `Content-Length: ${total}\r\n`));
+  for (let sent = 0; sent < total && sock.writable; sent += chunk.length) {
+    if (!sock.write(frame)) await new Promise<void>((r) => { sock.once('drain', r); sock.once('close', r); });
+  }
+  if (sock.writable) sock.end(chunked ? '0\r\n\r\n' : '');
+  await done;
+  return text;
+}
+
+test('a client still uploading an oversized body receives the 413 before the socket closes', async () => {
+  const { port } = await start({ idleTimeoutMs: 1500, requestTimeoutMs: 1500 });
+  for (const chunked of [true, false]) {
+    const text = await streamBody(port, 8 * MB, chunked);
+    assert.match(text, /^HTTP\/1\.1 413 /, chunked ? 'chunked' : 'content-length');
+    assert.match(text, /"code":-32000/);
+  }
+});
+
+test('a lingering 413 socket is destroyed even if the client never stops sending', async () => {
+  const { server, port } = await start();
+  const serverSockClosed = new Promise<number>((r) => server.once('connection', (s) => s.once('close', () => r(Date.now()))));
+  const sock = connect({ port, host: '127.0.0.1', allowHalfOpen: true });
+  sock.on('error', () => {});
+  sock.resume();
+  sock.write(head('Transfer-Encoding: chunked\r\n'));
+  const t0 = Date.now();
+  const chunk = Buffer.alloc(64 * 1024, 0x20);
+  const frame = Buffer.concat([Buffer.from(`${chunk.length.toString(16)}\r\n`), chunk, Buffer.from('\r\n')]);
+  const pump = setInterval(() => { if (sock.writable) sock.write(frame); }, 5); // ~13 MB/s, never ends
+  const t1 = await serverSockClosed;
+  clearInterval(pump);
+  sock.destroy();
+  // default idle and request timeouts are 30 s and 15 s, so only the linger timer can close it this soon
+  assert.ok(t1 - t0 < 5000, `server socket closed after ${t1 - t0} ms`);
+});
+
 test('a 50 MB chunked stream does not raise RSS by more than 20 MB', async () => {
   const { port } = await start();
   const rss0 = process.memoryUsage().rss;

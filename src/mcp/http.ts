@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import type { Socket } from 'node:net';
 import type { GraphReader } from '../types.ts';
 import { handleMessage, SUPPORTED_PROTOCOL_VERSIONS } from './server.ts';
 import { checkRequest, MAX_BODY_BYTES } from './http-policy.ts';
@@ -14,6 +15,7 @@ export interface HttpServerOptions {
 const HEADERS_TIMEOUT_MS = 10_000;
 const KEEP_ALIVE_TIMEOUT_MS = 5_000;
 const CONNECTIONS_CHECK_MS = 1_000; // how often node enforces requestTimeout (its default is 30 s)
+const LINGER_MS = 2_000; // how long a closing 413 socket keeps draining input before it is destroyed
 const BARE_400 = 'HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n';
 
 type Reply = { readonly status: number; readonly body: object | null };
@@ -21,6 +23,19 @@ type Reply = { readonly status: number; readonly body: object | null };
 const rpcError = (code: number, message: string) => ({ jsonrpc: '2.0', id: null, error: { code, message } });
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const noop = () => {};
+
+/**
+ * Lingering close for a response sent before the request body was read. Closing a socket with
+ * unread input makes the kernel send RST, and the client then drops the response it already had.
+ * So: let node half-close (FIN after the response), keep discarding input, destroy after LINGER_MS.
+ */
+function lingerOnClose(socket: Socket): void {
+  // With Connection: close node calls destroySoon() after the response, which destroys at once;
+  // without it, node falls back to socket.end(). Instance property, so only this socket changes.
+  (socket as { destroySoon?: unknown }).destroySoon = undefined;
+  const timer = setTimeout(() => socket.destroy(), LINGER_MS).unref();
+  socket.once('close', () => clearTimeout(timer));
+}
 
 /** Maps one complete request body to the status and JSON body to send. */
 function answer(handle: NonNullable<HttpServerOptions['handle']>, reader: GraphReader, raw: Buffer): Reply {
@@ -52,6 +67,10 @@ export function createMcpHttpServer(reader: GraphReader, cfg: HttpConfig, opts?:
   function onRequest(req: IncomingMessage, res: ServerResponse): void {
     req.on('error', noop); // aborted or reset sockets must never throw
     res.on('error', noop);
+    if (!req.socket.writable) { // pipelined behind a 413 while lingering: discard
+      req.resume();
+      return;
+    }
     let responded = false;
     const reply = (status: number, body: object | null, extra?: { readonly [name: string]: string }, close = false): void => {
       if (responded) return;
@@ -65,7 +84,7 @@ export function createMcpHttpServer(reader: GraphReader, cfg: HttpConfig, opts?:
         ...extra,
         ...(close && { Connection: 'close' }),
       };
-      if (close) res.once('finish', () => req.socket.destroy());
+      if (close) lingerOnClose(req.socket);
       res.writeHead(status, headers).end(payload);
     };
 
