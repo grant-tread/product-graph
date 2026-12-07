@@ -106,6 +106,27 @@ test('score rounds .5 up with Math.round', () => {
   assert.equal(report.score, 88);
 });
 
+test('score rounds 33.33 down to 33, not up', () => {
+  // identity.gtin pass (w1, 1), offer.availability fail (w2, 0). Score = 100 * 1 / 3 = 33.33 -> 33.
+  const report = buildReport([page('a.html', 'own', { 'identity.gtin': 'pass', 'offer.availability': 'fail' })], []);
+  assert.equal(report.score, 33);
+});
+
+test('renderText of an empty report prints the site block', () => {
+  assert.strictEqual(
+    renderText(buildReport([], [])),
+    'product-graph audit: score 100/100 (pass 0, warn 0, fail 0, skip 0, info 0)\n\nsite\n',
+  );
+});
+
+test('renderJson is JSON.stringify with two-space indent plus one newline', () => {
+  const small = buildReport([pageWith('a.html', [result('extract.found', 'pass', '1 product found')])], []);
+  const text = renderJson(small);
+  assert.strictEqual(text, `${JSON.stringify(small, null, 2)}\n`);
+  assert.ok(text.split('\n')[1]!.startsWith('  "'));
+  assert.ok(!text.split('\n')[1]!.startsWith('   '));
+});
+
 test('buildReport returns version 1, the given pages and site, and no regressions', () => {
   const pages = [page('a.html', 'own', { 'extract.found': 'pass' })];
   const site = siteWith({ 'site.identity': 'pass' });
@@ -191,10 +212,28 @@ test('site checks missing from the baseline are ignored', () => {
   assert.deepEqual(diffBaseline(current, report([])), []);
 });
 
-test('competitor pages are diffed like own pages', () => {
-  const baseline = report([page('rival.html', 'competitor', { 'extract.found': 'pass' })]);
-  const current = report([page('rival.html', 'competitor', { 'extract.found': 'fail' })]);
-  assert.deepEqual(diffBaseline(current, baseline), [{ file: 'rival.html', id: 'extract.found', before: 'pass', after: 'fail' }]);
+test('competitor pages never regress, even when a check fails or tokens double', () => {
+  const baseline = report([page('rival.html', 'competitor', { 'extract.found': 'pass' }, 100)]);
+  const current = report([page('rival.html', 'competitor', { 'extract.found': 'fail' }, 200)]);
+  assert.deepEqual(diffBaseline(current, baseline), []);
+});
+
+test('a status named like an Object prototype property is not ranked', () => {
+  // Literal reports (not buildReport) so the bogus status does not reach the counts.
+  const baseline: AuditReport = { ...report([]), pages: [pageWith('a.html', [result('extract.found', 'toString' as CheckStatus)])] };
+  const current = report([pageWith('a.html', [result('extract.found', 'pass')])]);
+  assert.deepEqual(diffBaseline(current, baseline), []);
+  const constructorBase: AuditReport = { ...report([]), pages: [pageWith('a.html', [result('extract.found', 'constructor' as CheckStatus)])] };
+  assert.deepEqual(diffBaseline(current, constructorBase), []);
+});
+
+test('diffBaseline lists regressions in CHECKS order even when stored out of order', () => {
+  const baseline = report([pageWith('a.html', [result('extract.found', 'pass'), result('truth.match', 'pass')])]);
+  const current = report([pageWith('a.html', [result('truth.match', 'fail'), result('extract.found', 'fail')])]);
+  assert.deepEqual(diffBaseline(current, baseline), [
+    { file: 'a.html', id: 'extract.found', before: 'pass', after: 'fail' },
+    { file: 'a.html', id: 'truth.match', before: 'pass', after: 'fail' },
+  ]);
 });
 
 test('diffBaseline order: current pages, CHECKS order then tokens within a page, site last', () => {

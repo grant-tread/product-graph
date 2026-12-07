@@ -8,7 +8,7 @@ const TOKEN_REGRESSION_NUMERATOR = 11; // current > baseline * 11 / 10, kept in 
 const TOKEN_REGRESSION_DENOMINATOR = 10;
 
 const WEIGHT: ReadonlyMap<CheckId, number> = new Map(CHECKS.map((spec) => [spec.id, spec.weight]));
-const RANK: Partial<Record<CheckStatus, number>> = { fail: 0, warn: 1, pass: 2 };
+const RANK: ReadonlyMap<string, number> = new Map([['fail', 0], ['warn', 1], ['pass', 2]]);
 
 function weightOf(id: CheckId): number {
   return WEIGHT.get(id)!;
@@ -44,8 +44,8 @@ function checkRegressions(file: string, current: readonly CheckResult[], baselin
     const after = now.get(id);
     const before = was.get(id);
     if (after === undefined || before === undefined) return [];
-    const rankAfter = RANK[after];
-    const rankBefore = RANK[before];
+    const rankAfter = RANK.get(after);
+    const rankBefore = RANK.get(before);
     if (rankAfter === undefined || rankBefore === undefined || rankAfter >= rankBefore) return [];
     return [{ file, id, before, after }];
   });
@@ -55,6 +55,7 @@ export function diffBaseline(current: AuditReport, baseline: AuditReport): reado
   const basePages = new Map(baseline.pages.map((page) => [page.file, page]));
   const regressions: Regression[] = [];
   for (const page of current.pages) {
+    if (page.role !== 'own') continue;
     const base = basePages.get(page.file);
     if (base === undefined) continue;
     regressions.push(...checkRegressions(page.file, page.checks, base.checks));
