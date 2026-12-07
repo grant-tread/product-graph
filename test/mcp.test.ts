@@ -7,7 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { captureToGraphs } from '../src/pipeline.ts';
 import { openStore } from '../src/store/sqlite.ts';
 import { ValidationError } from '../src/validate.ts';
-import { handleMessage,serveStdio, SUPPORTED_PROTOCOL_VERSIONS } from '../src/mcp/server.ts';
+import { handleMessage, serveStdio, SUPPORTED_PROTOCOL_VERSIONS } from '../src/mcp/server.ts';
 
 const LAMP = 'product:gtin:04006381333931';
 const ROOT = new URL('..', import.meta.url);

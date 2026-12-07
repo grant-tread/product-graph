@@ -95,9 +95,12 @@ function callTool(reader: GraphReader, name: string, rawArgs: unknown): object {
     const c = compareOffers(reader, productId);
     return c === null ? notFound() : textResult(JSON.stringify(c));
   }
-  // price_history: an unknown product is an error, not an empty list
-  if (getProduct(reader, productId) === null) return notFound();
-  return textResult(JSON.stringify(priceHistory(reader, productId)));
+  if (name === 'price_history') {
+    // an unknown product is an error, not an empty list
+    if (getProduct(reader, productId) === null) return notFound();
+    return textResult(JSON.stringify(priceHistory(reader, productId)));
+  }
+  return toolError(`Unknown tool: ${name.slice(0, 100)}`); // fail safe: never reached for listed tools
 }
 
 /** Pure: one parsed JSON value in, the response object out, or null when no response is due. */
