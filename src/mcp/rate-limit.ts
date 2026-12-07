@@ -52,7 +52,8 @@ export function addressKey(remoteAddress: string | undefined): string {
   const family = isIP(addr);
   if (family === 4) return addr;
   if (family !== 6) return UNKNOWN_KEY;
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(addr);
+  // shortcut: hex form (::ffff:7f00:1) is not mapped and falls into the /64 rule, which S5 allows; Node reports IPv4 clients on a dual-stack listener in dotted form.
+  const mapped =/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(addr);
   if (mapped !== null && isIP(mapped[1]!) === 4) return mapped[1]!;
   return `${firstFourHextets(addr).join(':')}::/64`;
 }
