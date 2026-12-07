@@ -76,6 +76,55 @@ test('JSON-LD still wins on lamp fixtures', () => {
   }
 });
 
+const P = `${PRODUCT}<span itemprop="name">A</span></div>`;
+
+test('flat sibling lists are not nesting', () => {
+  for (const pre of [
+    '<select>' + '<option>x'.repeat(80) + '</select>',
+    '<ul>' + '<li>x'.repeat(70) + '</ul>',
+    '<div>' + '<p>x'.repeat(70) + '</div>',
+  ]) assert.equal(run(pre + P).length, 1);
+});
+
+test('Offer after an 80-option select inside a Product', () => {
+  const r = run(`${PRODUCT}<b itemprop="name">A</b><select>${'<option>x'.repeat(80)}</select>
+    <div itemprop="offers" itemscope itemtype="https://schema.org/Offer"><meta itemprop="price" content="3"><meta itemprop="priceCurrency" content="USD"></div></div>`);
+  assert.deepEqual(r[0]!.offers.map((o) => o.price), ['3']);
+});
+
+test('end tag recovers after depth overflow', () => {
+  assert.equal(run('<div>'.repeat(100) + '</div>'.repeat(100) + P).length, 1);
+});
+
+test('empty comments <!--> and <!--->', () => {
+  assert.equal(run('<!-->' + P + '<!-- c -->').length, 1);
+  assert.equal(run('<!--->' + P + '<!-- c -->').length, 1);
+});
+
+test('entities decoded exactly once in URLs', () => {
+  const r = run(`${PRODUCT}<b itemprop="name">A</b><img itemprop="image" src="/i?a=1&amp;amp;b=2">
+    <div itemprop="offers" itemscope itemtype="https://schema.org/Offer"><meta itemprop="price" content="3"><meta itemprop="priceCurrency" content="USD">
+    <a itemprop="url" href="/b?q=a&amp;amp;x=1">b</a></div></div>`);
+  assert.equal(r[0]!.offers[0]!.url, 'https://shop.example.com/b?q=a&amp;x=1');
+  assert.equal(r[0]!.images[0], 'https://shop.example.com/i?a=1&amp;b=2');
+});
+
+test('attribute values are capped at 10000 chars', () => {
+  const r = run(`${PRODUCT}<meta itemprop="name" content="${'n'.repeat(1_000_000)}"></div>`);
+  assert.equal(r[0]!.name.length, 10000);
+});
+
+test('nested Brand name before Product name does not leak', () => {
+  const r = run(`${PRODUCT}<div itemprop="brand" itemscope itemtype="https://schema.org/Brand"><span itemprop="name">Lumina</span></div><span itemprop="name">Lamp</span></div>`);
+  assert.equal(r[0]!.name, 'Lamp');
+  assert.equal(r[0]!.brand, 'Lumina');
+});
+
+test('extractProducts falls through to microdata without JSON-LD', () => {
+  const r = extractProducts({ ...base, body: fixture('microdata-lamp.html') });
+  assert.equal(r[0]!.source.extractor, 'microdata');
+});
+
 const named = `${PRODUCT}<b itemprop="name">A</b>`;
 const hostile: Array<[string, () => string, (r: readonly unknown[]) => void]> = [
   ['100k unclosed products', () => PRODUCT.repeat(100_000), () => {}],

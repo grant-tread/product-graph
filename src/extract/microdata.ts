@@ -1,7 +1,7 @@
 import type { CaptureInput, Extractor, OfferRecord, ProductRecord } from '../types.ts';
 import { validateProductRecord } from '../validate.ts';
 import {
-  absUrl, availabilityOf, categoryOf, clipDescription, currencyOf, decodeEntities, gtinFrom, htmlText, priceOf,
+  absUrl, availabilityOf, categoryOf, clipDescription, currencyOf, gtinFrom, htmlText, priceOf,
 } from './normalize.ts';
 
 const MAX_DEPTH = 64;
@@ -16,6 +16,7 @@ const WANTED = new Set(['itemscope', 'itemtype', 'itemprop', 'content', 'href', 
 const VOID = new Set([
   'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr',
 ]);
+const IMPLIED_END = new Set(['p', 'li', 'option', 'optgroup', 'dt', 'dd', 'tr', 'td', 'th']);
 const RAW_TEXT = new Set(['script', 'style', 'template']);
 const SRC_TAGS = new Set(['img', 'source', 'audio', 'video', 'embed', 'iframe']);
 const HREF_TAGS = new Set(['a', 'link', 'area']);
@@ -75,12 +76,12 @@ function parseAttrs(html: string, from: number): Tag | null {
       if (q === 34 || q === 39) {
         const e = html.indexOf(q === 34 ? '"' : "'", i + 1);
         if (e === -1) return null;
-        val = html.slice(i + 1, e);
+        val = html.slice(i + 1, Math.min(e, i + 1 + MAX_TEXT));
         i = e + 1;
       } else {
         const vs = i;
         while (i < n && !isSpace(html.charCodeAt(i)) && html.charCodeAt(i) !== 62) i++;
-        val = html.slice(vs, i);
+        val = html.slice(vs, Math.min(i, vs + MAX_TEXT));
       }
     }
     if (WANTED.has(nm) && !attrs.has(nm)) attrs.set(nm, val);
@@ -140,7 +141,8 @@ function scan(html: string): readonly Item[] {
     const c = html.charCodeAt(lt + 1);
     if (c === 33 && html.startsWith('<!--', lt)) {
       flush(lt);
-      const e = html.indexOf('-->', lt + 4);
+      // `<!-->` and `<!--->` are complete empty comments
+      const e = html.startsWith('>', lt + 4) ? lt + 2 : html.startsWith('->', lt + 4) ? lt + 3 : html.indexOf('-->', lt + 4);
       if (e === -1) { textStart = n; break; }
       pos = textStart = e + 3;
       continue;
@@ -155,9 +157,10 @@ function scan(html: string): readonly Item[] {
       const gt = html.indexOf('>', j);
       if (gt === -1) { textStart = n; break; }
       pos = textStart = gt + 1;
-      if (overflow > 0) { overflow--; continue; }
       let k = stack.length - 1;
       while (k >= 0 && stack[k]!.tag !== name) k--;
+      if (k >= 0) overflow = 0; // a matching open frame: recover
+      else if (overflow > 0) overflow--;
       while (k >= 0 && stack.length > k) pop();
       continue;
     }
@@ -172,6 +175,8 @@ function scan(html: string): readonly Item[] {
       continue;
     }
     const isVoid = VOID.has(name) || tag.selfClosing;
+    // browsers close a same-named open sibling here; keeps flat lists from counting as nesting
+    if (overflow === 0 && IMPLIED_END.has(name) && stack.length > 0 && stack[stack.length - 1]!.tag === name) pop();
     if (overflow > 0 || (!isVoid && stack.length >= MAX_DEPTH)) {
       if (!isVoid) overflow++;
       continue;
@@ -234,8 +239,8 @@ function imagesOf(p: Item, base: string): readonly string[] {
   const urls = new Set<string>();
   for (const v of valuesOf(p, 'image')) {
     if (urls.size >= MAX_IMAGES) break;
-    const raw = typeof v === 'string' ? v : (firstText(v, 'url') ?? firstText(v, 'contentUrl'));
-    const u = raw === null ? null : absUrl(decodeEntities(raw), base);
+    const raw = typeof v === 'string' ? htmlText(v) : (firstText(v, 'url') ?? firstText(v, 'contentUrl'));
+    const u = raw === null ? null : absUrl(raw, base);
     if (u !== null) urls.add(u);
   }
   return [...urls];
@@ -251,7 +256,7 @@ function offerOf(o: Item, base: string, aggregate: boolean): OfferRecord | null 
     priceCurrency: cur,
     availability: availabilityOf(firstText(o, 'availability')),
     seller: nameOf(valuesOf(o, 'seller')[0]),
-    url: url === null ? null : absUrl(decodeEntities(url), base),
+    url: url === null ? null : absUrl(url, base),
   };
 }
 
