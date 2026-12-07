@@ -1,15 +1,32 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { captureToGraphs } from '../src/pipeline.ts';
 import { saveLocalGraph, loadLocalGraph } from '../src/graph/file.ts';
 import { openStore } from '../src/store/sqlite.ts';
 import { getProduct, searchProducts, priceHistory } from '../src/query.ts';
 
-const LAMP = 'product:gtin:04006381333931';
+test('cli runs through a symlinked path and is inert when imported', async () => {
+  const link = join(mkdtempSync(join(tmpdir(), 'pg-link-')), 'repo');
+  symlinkSync(fileURLToPath(ROOT), link);
+  const r = spawnSync('node', [join(link, 'src/cli.ts'), 'bogus'], { encoding: 'utf8' });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /usage:/);
+
+  const imp = spawnSync('node', ['-e', "await import('./src/cli.ts')"], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  });
+  assert.equal(imp.status, 0);
+  assert.equal(imp.stderr.replace(/.*ExperimentalWarning.*\n|.*trace-warnings.*\n/g, ''), '');
+  assert.equal(imp.stdout, '');
+});
+
+const LAMP ='product:gtin:04006381333931';
 const ROOT = new URL('..', import.meta.url);
 const fixture = (n: string) => readFileSync(new URL(`fixtures/${n}`, ROOT), 'utf8');
 

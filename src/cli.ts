@@ -1,7 +1,6 @@
 import { parseArgs } from 'node:util';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { captureToGraphs } from './pipeline.ts';
 import { saveLocalGraph, loadLocalGraph } from './graph/file.ts';
 import { openStore } from './store/sqlite.ts';
@@ -82,7 +81,7 @@ export function run(argv: readonly string[]): unknown {
   throw new UsageError(cmd ? `unknown command: ${cmd}` : 'no command given');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main) {
   try {
     console.log(JSON.stringify(run(process.argv.slice(2)), null, 2));
   } catch (e) {
