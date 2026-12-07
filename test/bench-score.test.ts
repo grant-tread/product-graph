@@ -9,12 +9,14 @@ test('present: boundaries', () => {
     ['59.00', '59.00'], ['59.00x', '59.00x'], ['IN STOCK', 'in stock'], ['In Stock', 'IN STOCK'],
     ['a 59.00', '59.00'], ['59.00 b', '59.00'], ['x 159.00 and 59.00', '59.00'],
     ['59.00,', '59.00'], ['(59.00)', '59.00'], ['$59.00/mo', '59.00'],
+    ['59.00.x', '59.00'], ['59.00,In stock', '59.00'], ['1.1.1 ', '1.1'],
   ];
   for (const [t, n] of yes) assert.equal(present(t, n), true, `${t} / ${n}`);
   const no: [string, string][] = [
     ['159.00', '59.00'], ['59.001', '59.00'], ['59.00,5', '59.00'], ['59.00.5', '59.00'],
     ['é59.00', '59.00'], ['59.00é', '59.00'], ['A59.00', '59.00'], ['59.00a', '59.00'],
-    ['5x00', '5.00'], ['x', ''], ['', ''], ['', 'a'], ['abc', 'abcd'],
+    ['5x00', '5.00'], ['İ59.00', '59.00'], ['𝟓59.00', '59.00'], ['𝐀59.00', '59.00'], ['59.00𝐀', '59.00'],
+    ['٣59.00', '59.00'], ['²59.00', '59.00'], ['x', ''], ['', ''], ['', 'a'], ['abc', 'abcd'],
   ];
   for (const [t, n] of no) assert.equal(present(t, n), false, `${t} / ${n}`);
 });
@@ -31,8 +33,8 @@ const task = (over: Partial<Task>): Task => ({
   id: 't', family: 'price', question: 'q', productKey: 'k', graphId: 'g', pageIds: [],
   expected: [['59.00']], distractors: [], ...over,
 });
-const arm = (id: ArmId, ctx: (t: Task) => string, log: string[] = []): Arm => ({
-  id, prepare: () => { log.push(id); return ctx; },
+const arm = (id: ArmId, ctx: (t: Task) => string, log: string[] = [], seen: unknown[] = []): Arm => ({
+  id, prepare: (p) => { log.push(id); seen.push(p); return ctx; },
 });
 const pages: Page[] = [];
 
@@ -46,6 +48,7 @@ test('evaluate: correct needs every group and no distractor', () => {
     [two, 'in_stock 59.00', true],
     [{ expected: [['59.00'], ['In stock']], distractors: ['69.00'] }, '59.00 In stock 69.00', false],
     [{ distractors: ['69.00'] }, '59.00', true],
+    [{ distractors: ['69.00', '79.00'] }, '59.00 79.00', false],
     [{ expected: [] }, '', true],
   ];
   for (const [over, ctx, want] of cases) {
@@ -62,6 +65,14 @@ test('evaluate: order, one prepare per arm, tokens', () => {
   assert.deepEqual(out.map((r) => [r.arm, r.taskId, r.family, r.tokens]),
     [['B', 't1', 'price', 2], ['B', 't2', 'gtin', 2], ['A', 't1', 'price', 0], ['A', 't2', 'gtin', 0]]);
   assert.deepEqual(evaluate([], pages, tasks), []);
+});
+
+test('evaluate: passes the same pages to prepare; tokens use the untrimmed context', () => {
+  const seen: unknown[] = [];
+  const some: Page[] = [{ id: 'p' } as Page];
+  const [r] = evaluate([arm('A', () => ' abcd ', [], seen)], some, [task({})]);
+  assert.equal(seen[0], some);
+  assert.equal(r!.tokens, 2);
 });
 
 const res = (a: ArmId, tokens: number, correct = true, family: TaskFamily = 'price'): ArmResult =>
@@ -88,6 +99,10 @@ test('scoreArms: accuracy rounding, totals, families', () => {
   const eighth = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => res('A', n, n === 1));
   assert.equal(scoreArms(eighth)[0]!.accuracy, 0.125);
   assert.equal(scoreArms([res('A', 1, false)])[0]!.accuracy, 0);
+  const third = [1, 2, 3].map((n) => res('A', n, n === 1));
+  assert.equal(scoreArms(third)[0]!.accuracy, 0.333);
+  const of80 = Array.from({ length: 80 }, (_, n) => res('A', n, n < 3));
+  assert.equal(scoreArms(of80)[0]!.accuracy, 0.038);
 });
 
 test('scoreArms: ARM_IDS order, absent arms omitted', () => {

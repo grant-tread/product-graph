@@ -2,25 +2,9 @@ import { ARM_IDS, TASK_FAMILIES } from './types.ts';
 import type { Arm, ArmResult, Page, ScoreRow, Task, TaskFamily } from './types.ts';
 import { estTokens } from './tokens.ts';
 
-const ALNUM = /[\p{L}\p{N}]/u;
-const DIGIT = /\d/;
-
-// shortcut: lowercasing can change string length for a few exotic letters (e.g. U+0130), shifting indexes; fine for prices and GTINs.
 export function present(text: string, needle: string): boolean {
   if (needle === '') return false;
-  const t = text.toLowerCase();
-  const n = needle.toLowerCase();
-  for (let i = t.indexOf(n); i !== -1; i = t.indexOf(n, i + 1)) {
-    const before = i > 0 ? t[i - 1]! : '';
-    const end = i + n.length;
-    const after = t[end] ?? '';
-    const afterNext = t[end + 1] ?? '';
-    if (ALNUM.test(before)) continue;
-    if (ALNUM.test(after)) continue;
-    if ((after === '.' || after === ',') && DIGIT.test(afterNext)) continue;
-    return true;
-  }
-  return false;
+  return new RegExp(`(?<![\\p{L}\\p{N}])${RegExp.escape(needle)}(?![\\p{L}\\p{N}]|[.,]\\p{N})`, 'iu').test(text);
 }
 
 const isCorrect = (task: Task, context: string): boolean =>
