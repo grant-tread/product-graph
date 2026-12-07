@@ -100,3 +100,11 @@ test('a junk mpn does not form a product id', () => {
   }
   assert.equal(productId(rec({ brand: 'Lumina', mpn: 'ATL-100' })), m);
 });
+
+test('junk mpn alone yields no links', () => {
+  assert.deepEqual(identityLinks(rec({ brand: 'Lumina', mpn: 'N/A' })), []);
+});
+
+test('mpn without brand does not form an mpn id', () => {
+  assert.equal(productId(rec({ mpn: 'ATL-100', sku: 'AUR-1' })), s);
+});
