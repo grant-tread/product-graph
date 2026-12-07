@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import {
   ARM_IDS, AUDIT_DEFAULT_CAPTURED_AT, AVAILABILITY_TEXT, CHECKS, PROFILES, STATUS_SCORE, TASK_FAMILIES,
   TOKEN_THRESHOLDS,
@@ -146,6 +147,55 @@ for (const unit of ['<a x ', '<script x', '<script>x']) {
   });
 }
 
+// A synchronous infinite loop blocks the event loop, so node:test's own timeout cannot fire; run in a child.
+function runsWithin(ms: number, expr: string): string {
+  const tokensUrl = new URL('../src/bench/tokens.ts', import.meta.url).href;
+  const code = `import { visibleText } from ${JSON.stringify(tokensUrl)}; process.stdout.write(JSON.stringify(${expr}));`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { timeout: ms, encoding: 'utf8' });
+  assert.equal(r.signal, null, `timed out after ${ms} ms: ${expr}`);
+  assert.equal(r.status, 0, r.stderr);
+  return JSON.parse(r.stdout) as string;
+}
+
+test('visibleText: a close tag with no > ends the scan instead of looping', { timeout: 10000 }, () => {
+  assert.equal(runsWithin(2000, `visibleText('a<script>x</script')`), 'a');
+  assert.equal(runsWithin(2000, `visibleText('a<script>x</script ')`), 'a');
+});
+
+test('visibleText: tag edge cases', () => {
+  assert.equal(visibleText('<div\nclass="a>b">c</div>'), 'c');
+  assert.equal(visibleText('<div a= "x>y">z</div>'), 'z');
+  // After a closing quote, a quote not preceded by = is part of an attribute name (as in the HTML tokenizer).
+  assert.equal(visibleText('<p title="x" "y>z">w'), 'z">w');
+  assert.equal(visibleText('a<<p>b'), 'a< b');
+  assert.equal(visibleText('a</svg>b'), 'a b');
+  assert.equal(visibleText('a</script>b'), 'a b');
+});
+
+test('visibleText: script is never self-closing, and / ends a tag name', () => {
+  assert.equal(visibleText('<script src="a.js"/>hidden</script>ok'), 'ok');
+  assert.equal(visibleText('<script/>x</script>y'), 'y');
+});
+
+test('visibleText: close-tag lookahead', () => {
+  assert.equal(visibleText('<style>a</styles>b'), '');
+  assert.equal(visibleText('a<script>x</script/>b'), 'ab');
+});
+
+test('visibleText: every inline tag is removed with nothing; a block tag gives a space', () => {
+  const inline = [
+    'a', 'abbr', 'b', 'bdi', 'bdo', 'cite', 'code', 'data', 'del', 'dfn', 'em', 'font', 'i', 'ins', 'kbd',
+    'mark', 'q', 's', 'samp', 'small', 'span', 'strong', 'sub', 'sup', 'time', 'u', 'var',
+  ];
+  assert.equal(inline.length, 27);
+  for (const name of inline) assert.equal(visibleText(`x<${name}>1</${name}>2`), 'x12', name);
+  assert.equal(visibleText('x<p>1</p>2'), 'x 1 2');
+});
+
+test('jsonLdText ignores non-script raw elements', () => {
+  assert.equal(jsonLdText('<template type="application/ld+json">{}</template>'), '');
+});
+
 const base: ProductRecord = {
   name: 'Lamp',
   description: null,
@@ -217,6 +267,10 @@ test('priceIndex: a number glued to a word or part of a longer decimal does not 
   assert.equal(priceIndex('1.299,00 €', '1.299'), -1);
   assert.equal(priceIndex('1.299,00 €', '0'), -1);
   assert.equal(priceIndex('A59 or 59', '59'), 7);
+  assert.equal(priceIndex('é59', '59'), -1);
+  assert.equal(priceIndex('2026.11.24', '2026.11'), -1);
+  assert.equal(priceIndex('1,2345', '1234'), -1);
+  assert.equal(priceIndex('59,9999', '59999'), -1);
 });
 
 test('priceIndex: punctuation and units around a number are fine', () => {
@@ -224,6 +278,7 @@ test('priceIndex: punctuation and units around a number are fine', () => {
   assert.equal(priceIndex('59.00.', '59.00'), 0);
   assert.equal(priceIndex('59.99USD', '59.99'), 0);
   assert.equal(priceIndex('(59, 60)', '59'), 1);
+  assert.equal(priceIndex('v.59', '59'), 2);
 });
 
 test('S1 constants equal the contract values; the CHECKS ids pin the CheckId union', () => {

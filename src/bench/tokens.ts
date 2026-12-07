@@ -152,6 +152,8 @@ function isStandalone(text: string, start: number, end: number): boolean {
   const before = text[start - 1];
   if (before !== undefined && LETTER_OR_DIGIT_RE.test(before)) return false;
   if (isSeparator(before) && DIGIT_RE.test(text[start - 2] ?? '')) return false;
+  // The thousands branch can stop mid-run (`1,2345` matches `1,234`), so a digit right after also disqualifies.
+  if (DIGIT_RE.test(text[end] ?? '')) return false;
   return !(isSeparator(text[end]) && DIGIT_RE.test(text[end + 1] ?? ''));
 }
 
