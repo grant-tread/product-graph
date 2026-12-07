@@ -31,6 +31,7 @@ test('shipped catalog meets every S6 contents rule', () => {
       counts[o.profile] = (counts[o.profile] ?? 0) + 1;
       currencies.add(o.currency);
     }
+    assert.equal(new Set(p.offers.map((o) => o.availability)).size, p.offers.length, p.key);
     if (p.offers.every((o) => o.currency === 'EUR')) eurProducts++;
     const prices = p.offers.map((o) => o.price);
     if (prices.some((x) => comparePrice(x, prices[0]!) < 0)) cheapestNotFirst++;
@@ -68,6 +69,7 @@ test('loadCatalog rejects each rule', () => {
     ['lower-case currency', (c) => { for (const o of c.products[0].offers) o.currency = 'usd'; }, /currency must be 3 capital letters/],
     ['empty offers', (c) => { c.products[0].offers = []; }, /products\[0\]\.offers must not be empty/],
     ['mixed currencies in a product', (c) => { c.products[0].offers[1].currency = c.products[0].offers[0].currency === 'USD' ? 'EUR' : 'USD'; }, /offers must share one currency/],
+    ['repeated availability in a product', (c) => { c.products[0].offers[1].availability = c.products[0].offers[0].availability; }, /products\[0\] offers must have distinct availability/],
     ['bad availability', (c) => { c.products[0].offers[0].availability = 'Gone'; }, /availability Gone is unknown/],
     ['bad profile', (c) => { c.products[0].offers[0].profile = 'xml'; }, /profile xml is unknown/],
     ['key with a space', (c) => { c.products[0].key = 'ok key'; }, /products\[0\]\.key must match/],
