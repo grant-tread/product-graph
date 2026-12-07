@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { captureToGraphs } from '../src/pipeline.ts';
@@ -9,13 +8,14 @@ import { openStore } from '../src/store/sqlite.ts';
 import { ValidationError } from '../src/validate.ts';
 import { handleMessage, serveStdio, SUPPORTED_PROTOCOL_VERSIONS } from '../src/mcp/server.ts';
 import { MAX_SEARCH_READS } from '../src/query.ts';
+import { tempDir } from './temp-dir.ts';
 
 const LAMP = 'product:gtin:04006381333931';
 const ROOT = new URL('..', import.meta.url);
 const CLI = new URL('src/cli.ts', ROOT).pathname;
 
 function makeDb(): string {
-  const dbPath = join(mkdtempSync(join(tmpdir(), 'pg-mcp-')), 'p.db');
+  const dbPath = join(tempDir('pg-mcp-'), 'p.db');
   const store = openStore(dbPath);
   const body = readFileSync(new URL('fixtures/lamp-2026-11-01.html', ROOT), 'utf8');
   for (const g of captureToGraphs({
@@ -222,7 +222,7 @@ test('a readOnly store rejects merge', () => {
 });
 
 test('mcp on a missing db exits 1 and creates nothing', () => {
-  const p = join(mkdtempSync(join(tmpdir(), 'pg-mcp-')), 'missing.db');
+  const p = join(tempDir('pg-mcp-'), 'missing.db');
   const r = spawnSync('node', [CLI, 'mcp', '--db', p], { encoding: 'utf8' });
   assert.equal(r.status, 1);
   assert.match(r.stderr, /error: mcp: database not found: /);

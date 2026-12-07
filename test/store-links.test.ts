@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { openStore } from '../src/store/sqlite.ts';
@@ -9,6 +8,7 @@ import { SCHEMA_VERSION } from '../src/store/schema.ts';
 import { buildLocalGraph } from '../src/graph/build.ts';
 import { ValidationError } from '../src/validate.ts';
 import type { LocalGraph, ProductRecord } from '../src/types.ts';
+import { tempDir } from './temp-dir.ts';
 
 const G = 'product:gtin:04006381333931';
 const M = 'product:mpn:lumina:atl-100';
@@ -23,7 +23,7 @@ const rec = (over: Partial<ProductRecord>, at = T1): ProductRecord => ({
   ...over,
 });
 const full = { gtin: '04006381333931', brand: 'Lumina', mpn: 'ATL-100', sku: 'AUR-1' };
-const tmp = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pg-links-')), 'db.sqlite');
+const tmp = () => path.join(tempDir('pg-links-'), 'db.sqlite');
 const rows = (file: string, sql: string): unknown[] => {
   const db = new DatabaseSync(file, { readOnly: true });
   try { return JSON.parse(JSON.stringify(db.prepare(sql).all())); } finally { db.close(); }

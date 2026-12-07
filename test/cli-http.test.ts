@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { tempDir } from './temp-dir.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const CLI = join(ROOT, 'src/cli.ts');
@@ -11,7 +11,7 @@ const TOKEN = 'tok-0123456789abcdef0123456789abcdef-xyz';
 const LISTENING = /^product-graph mcp-http listening on http:\/\/(\S+):(\d+)\/mcp \(auth: (bearer|none)\)$/m;
 
 function buildDb(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'pg-http-'));
+  const dir = tempDir('pg-http-');
   const db = join(dir, 'p.db');
   execFileSync('node', [CLI, 'capture', join(ROOT, 'fixtures/lamp-2026-11-01.html'), '--url',
     'https://shop.example.com/p/aurora-table-lamp', '--at', '2026-11-01T10:00:00.000Z', '--out', dir], { stdio: 'pipe' });
@@ -95,7 +95,7 @@ test('warns about plain HTTP on a non-loopback host', async (t) => {
 });
 
 test('a missing db exits 1 and creates nothing', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pg-http-missing-'));
+  const dir = tempDir('pg-http-missing-');
   const db = join(dir, 'nope', 'p.db');
   const r = spawnSync('node', [CLI, 'mcp-http', '--db', db, '--port', '0'], { encoding: 'utf8', timeout: 20000 });
   assert.equal(r.status, 1);

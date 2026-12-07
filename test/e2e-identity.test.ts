@@ -1,7 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { captureToGraphs } from '../src/pipeline.ts';
@@ -13,6 +12,7 @@ import { createMcpHttpServer } from '../src/mcp/http.ts';
 import { httpConfig } from '../src/mcp/http-policy.ts';
 import type { LocalGraph } from '../src/types.ts';
 import type { GraphReader } from '../src/types.ts';
+import { tempDir } from './temp-dir.ts';
 
 const ROOT = new URL('..', import.meta.url);
 const CANON = 'product:gtin:04006381333948';
@@ -39,7 +39,7 @@ const permutations = <T,>(xs: readonly T[]): T[][] =>
   xs.length <= 1 ? [[...xs]] : xs.flatMap((x, i) => permutations([...xs.slice(0, i), ...xs.slice(i + 1)]).map((p) => [x, ...p]));
 
 function buildDb(order: readonly Shop[]): string {
-  const path = join(mkdtempSync(join(tmpdir(), 'pg-e2e-id-')), 'p.db');
+  const path = join(tempDir('pg-e2e-id-'), 'p.db');
   const store = openStore(path);
   try {
     for (const s of order) for (const g of graphsOf(s)) store.merge(g);

@@ -1,8 +1,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from 'node:http';
 import type { IncomingHttpHeaders, Server } from 'node:http';
@@ -15,6 +14,7 @@ import { httpConfig, MAX_BODY_BYTES } from '../src/mcp/http-policy.ts';
 import type { HttpConfig } from '../src/mcp/http-policy.ts';
 import { createMcpHttpServer } from '../src/mcp/http.ts';
 import type { HttpServerOptions } from '../src/mcp/http.ts';
+import { tempDir } from './temp-dir.ts';
 
 const LAMP = 'product:gtin:04006381333931';
 const ROOT = new URL('..', import.meta.url);
@@ -22,7 +22,7 @@ const TOKEN = 'test-token-0123456789abcdef-0123456789'; // >= 32 characters
 const MB = 1024 * 1024;
 
 function makeDb(): string {
-  const dbPath = join(mkdtempSync(join(tmpdir(), 'pg-mcp-http-')), 'p.db');
+  const dbPath = join(tempDir('pg-mcp-http-'), 'p.db');
   const store = openStore(dbPath);
   const body = readFileSync(new URL('fixtures/lamp-2026-11-01.html', ROOT), 'utf8');
   for (const g of captureToGraphs({

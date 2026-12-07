@@ -1,12 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { openStore } from '../src/store/sqlite.ts';
 import { buildLocalGraph } from '../src/graph/build.ts';
 import type { LocalGraph, ProductRecord } from '../src/types.ts';
+import { tempDir } from './temp-dir.ts';
 
 const P = 'product:gtin:04006381333931';
 const T0 = '2026-10-01T10:00:00.000Z';
@@ -15,7 +14,7 @@ const T2 = '2026-11-08T10:00:00.000Z';
 const T3 = '2026-11-15T10:00:00.000Z';
 const T4 = '2026-11-22T10:00:00.000Z';
 
-const tmp = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pg-lww-')), 'db.sqlite');
+const tmp = () => path.join(tempDir('pg-lww-'), 'db.sqlite');
 const rows = (file: string, sql: string): unknown[] => {
   const db = new DatabaseSync(file, { readOnly: true });
   try { return JSON.parse(JSON.stringify(db.prepare(sql).all())); } finally { db.close(); }

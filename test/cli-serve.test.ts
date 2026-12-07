@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { connect, type Socket } from 'node:net';
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { SCHEMA_VERSION } from '../src/store/schema.ts';
 import { schemaVersionOf } from '../src/store/version.ts';
+import { tempDir } from './temp-dir.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const CLI = join(ROOT, 'src/cli.ts');
@@ -19,7 +19,7 @@ const PING = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' });
 const ENV = { ...process.env, PRODUCT_GRAPH_HTTP_TOKEN: '' };
 
 function buildDb(version?: number): string {
-  const dir = mkdtempSync(join(tmpdir(), 'pg-serve-'));
+  const dir = tempDir('pg-serve-');
   const db = join(dir, 'p.db');
   execFileSync('node', [CLI, 'capture', join(ROOT, 'fixtures/lamp-2026-11-01.html'), '--url',
     'https://shop.example.com/p/aurora-table-lamp', '--at', '2026-11-01T10:00:00.000Z', '--out', dir], { stdio: 'pipe' });
@@ -145,7 +145,7 @@ test('SIGINT with an idle keep-alive socket exits 0 within 3 s', async (t) => {
 });
 
 function emptyDb(version: number): string {
-  const db = join(mkdtempSync(join(tmpdir(), 'pg-serve-')), 'e.db');
+  const db = join(tempDir('pg-serve-'), 'e.db');
   const raw = new DatabaseSync(db);
   raw.exec(`PRAGMA user_version = ${version}`);
   raw.close();
@@ -174,7 +174,7 @@ test('a db at user_version 1 is silent for both commands', async (t) => {
 });
 
 test('schemaVersionOf throws on a missing file without creating it, and on a non-SQLite file', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pg-serve-'));
+  const dir = tempDir('pg-serve-');
   const missing = join(dir, 'nope.db');
   assert.throws(() => schemaVersionOf(missing));
   assert.equal(existsSync(missing), false);

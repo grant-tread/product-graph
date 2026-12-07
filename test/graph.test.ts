@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProductRecord } from '../src/types.ts';
 import { ValidationError } from '../src/validate.ts';
 import { canonicalUrl, hash16, slug } from '../src/graph/ids.ts';
 import { buildLocalGraph } from '../src/graph/build.ts';
 import { loadLocalGraph, saveLocalGraph } from '../src/graph/file.ts';
+import { tempDir } from './temp-dir.ts';
 
 const lamp = (url: string, capturedAt: string, price: string): ProductRecord => ({
   name: 'Aurora Table Lamp', description: 'Dimmable LED table lamp with a linen shade.',
@@ -96,7 +96,7 @@ test('sparse record builds a valid graph', () => {
 });
 
 test('save then load round-trips; tampered file throws', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pg-'));
+  const dir = tempDir('pg-');
   const path = join(dir, 'sub', 'g.json');
   const g = buildLocalGraph(lamp1);
   saveLocalGraph(g, path);

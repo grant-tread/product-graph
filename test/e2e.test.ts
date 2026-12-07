@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -9,9 +8,10 @@ import { captureToGraphs } from '../src/pipeline.ts';
 import { saveLocalGraph, loadLocalGraph } from '../src/graph/file.ts';
 import { openStore } from '../src/store/sqlite.ts';
 import { getProduct, searchProducts, priceHistory } from '../src/query.ts';
+import { tempDir } from './temp-dir.ts';
 
 test('cli runs through a symlinked path and is inert when imported', async () => {
-  const link = join(mkdtempSync(join(tmpdir(), 'pg-link-')), 'repo');
+  const link = join(tempDir('pg-link-'), 'repo');
   symlinkSync(fileURLToPath(ROOT), link);
   const r = spawnSync('node', [join(link, 'src/cli.ts'), 'bogus'], { encoding: 'utf8' });
   assert.equal(r.status, 2);
@@ -31,7 +31,7 @@ const ROOT = new URL('..', import.meta.url);
 const fixture = (n: string) => readFileSync(new URL(`fixtures/${n}`, ROOT), 'utf8');
 
 test('end to end: fixtures -> graph files -> sqlite -> schema.org', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pg-e2e-'));
+  const dir = tempDir('pg-e2e-');
   const dbPath = join(dir, 'p.db');
 
   const roundTrip = (

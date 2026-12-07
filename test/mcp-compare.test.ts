@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { captureToGraphs } from '../src/pipeline.ts';
 import { openStore } from '../src/store/sqlite.ts';
 import { ValidationError } from '../src/validate.ts';
 import { handleMessage } from '../src/mcp/server.ts';
+import { tempDir } from './temp-dir.ts';
 
 const LAMP = 'product:gtin:04006381333931';
 const ROOT = new URL('..', import.meta.url);
@@ -14,7 +14,7 @@ const body = readFileSync(new URL('fixtures/lamp-2026-11-01.html', ROOT), 'utf8'
 
 /** Each url is captured as its own shop (the seller name is rewritten per capture). */
 function makeStore(urls: readonly string[]) {
-  const store = openStore(join(mkdtempSync(join(tmpdir(), 'pg-cmp-')), 'p.db'));
+  const store = openStore(join(tempDir('pg-cmp-'), 'p.db'));
   urls.forEach((url, i) => {
     const b = i === 0 ? body : body.replace('Example Home', `Other Shop ${i}`);
     for (const g of captureToGraphs({ url, capturedAt: `2026-11-0${i + 1}T10:00:00.000Z`, contentType: 'text/html', body: b })) store.merge(g);
