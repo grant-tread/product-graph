@@ -3,7 +3,7 @@ import type { CheckId, CheckResult, CheckStatus, Expected } from '../bench/types
 import { CHECKS, TOKEN_THRESHOLDS } from '../bench/types.ts';
 import { estTokens, priceIndex, productFile, visibleText } from '../bench/tokens.ts';
 import { defaultExtractors, extractProducts } from '../extract/index.ts';
-import { gtinFrom } from '../extract/normalize.ts';
+import { availabilityOf, currencyOf, gtinFrom } from '../extract/normalize.ts';
 import { productId } from '../graph/ids.ts';
 import { comparePrice } from '../price.ts';
 import type { JsonValue } from '../types.ts';
@@ -27,10 +27,11 @@ const TEXT_FIELDS = ['name', 'brand', 'mpn', 'sku'] as const;
 
 function sourcesAgree(input: CaptureInput): CheckResult {
   const sources = defaultExtractors
-    .map((e) => ({ name: e.name, r: extractProducts(input, [e])[0] }))
-    .filter((s): s is { name: string; r: ProductRecord } => s.r !== undefined);
+    .map((e) => { const rs = extractProducts(input, [e]); return { name: e.name, rs, r: rs[0] }; })
+    .filter((s): s is { name: string; rs: readonly ProductRecord[]; r: ProductRecord } => s.r !== undefined);
   if (sources.length < 2) return skip('sources.agree', 'fewer than two sources found a product');
   const base = sources[0].r;
+  const basePrices = sources[0].rs.flatMap((x) => (x.offers[0] ? [x.offers[0].price] : []));
   const differs = new Set<string>();
   const both = <T>(a: T | null | undefined, b: T | null | undefined, same: (x: T, y: T) => boolean, field: string) => {
     if (a != null && b != null && !same(a, b)) differs.add(field);
@@ -38,7 +39,7 @@ function sourcesAgree(input: CaptureInput): CheckResult {
   for (const { r } of sources.slice(1)) {
     const a = base.offers[0];
     const b = r.offers[0];
-    both(a?.price, b?.price, (x, y) => comparePrice(x, y) === 0, 'price');
+    both(a?.price, b?.price, (x, y) => basePrices.some((p) => comparePrice(p, y) === 0), 'price'); // variant pages: any base record's price counts
     both(a?.priceCurrency, b?.priceCurrency, (x, y) => x === y, 'priceCurrency');
     both(base.gtin, r.gtin, (x, y) => x === y, 'gtin');
     both(a?.availability, b?.availability, (x, y) => x === y, 'availability');
@@ -68,8 +69,8 @@ function truthMatch(r: ProductRecord | undefined, expected: Expected | undefined
   check('mpn', e.mpn, r.mpn, trimEq);
   check('sku', e.sku, r.sku, trimEq);
   check('price', e.price, o?.price, (x, y) => { try { return comparePrice(x, y) === 0; } catch { return false; } });
-  check('priceCurrency', e.priceCurrency, o?.priceCurrency, (x, y) => x === y);
-  check('availability', e.availability, o?.availability, (x, y) => x.replace(SCHEMA_ORG, '') === y.replace(SCHEMA_ORG, ''));
+  check('priceCurrency', e.priceCurrency, o?.priceCurrency, (x, y) => (currencyOf(x) ?? x) === y);
+  check('availability', e.availability, o?.availability, (x, y) => (availabilityOf(x) ?? x).replace(SCHEMA_ORG, '') === y.replace(SCHEMA_ORG, ''));
   const hard = bad.some((m) => ['gtin', 'price', 'priceCurrency', 'availability'].includes(m.field));
   const status: CheckStatus = hard ? 'fail' : bad.length > 0 ? 'warn' : 'pass';
   return res('truth.match', status, { mismatches: bad },
