@@ -2,12 +2,14 @@ import { DatabaseSync } from 'node:sqlite';
 import type {
   EdgeType, FindQuery, GraphEdge, GraphStore, LocalGraph, MergeResult, NodeType, StoredNode,
 } from '../types.ts';
-import { ValidationError, validateLocalGraph } from '../validate.ts';
-import { SCHEMA_SQL } from './schema.ts';
+import { identityLinks } from '../graph/ids.ts';
+import { ValidationError, validateLocalGraph, validateProductRecord } from '../validate.ts';
+import { SCHEMA_SQL, SCHEMA_VERSION } from './schema.ts';
 
 const APPEND_ONLY: ReadonlySet<NodeType> = new Set<NodeType>(['Offer', 'CaptureEvent']);
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
+const MAX_LINK_LIMIT = 1000;
 
 interface NodeRow { id: string; type: string; props: string; first_seen: string; last_seen: string }
 interface EdgeRow { id: string; type: string; from_id: string; to_id: string }
@@ -27,7 +29,20 @@ const escapeLike = (s: string): string => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 export function openStore(path: string, opts?: { readonly readOnly?: boolean }): GraphStore {
   const readOnly = opts?.readOnly === true;
   const db = readOnly ? new DatabaseSync(path, { readOnly: true }) : new DatabaseSync(path);
+  try {
+    return buildStore(db, readOnly);
+  } catch (err) {
+    db.close();
+    throw err;
+  }
+}
+
+function buildStore(db: DatabaseSync, readOnly: boolean): GraphStore {
+  if (!readOnly) db.exec('PRAGMA busy_timeout = 5000');
   if (!readOnly) db.exec(SCHEMA_SQL);
+  const hasLinks = readOnly
+    ? db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'product_links'").get() !== undefined
+    : true;
 
   const getRow = db.prepare('SELECT * FROM nodes WHERE id = ?');
   const insNode = db.prepare('INSERT INTO nodes (id, type, props, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)');
@@ -46,12 +61,58 @@ export function openStore(path: string, opts?: { readonly readOnly?: boolean }):
   const countNodes = db.prepare('SELECT COUNT(*) AS n FROM nodes');
   const countEdges = db.prepare('SELECT COUNT(*) AS n FROM edges');
 
+  const insLink = hasLinks
+    ? db.prepare('INSERT OR IGNORE INTO product_links (alias_id, target_id) VALUES (?, ?)')
+    : null;
+  const linksFromStmt = hasLinks
+    ? db.prepare('SELECT target_id AS id FROM product_links WHERE alias_id = ? ORDER BY target_id ASC LIMIT ?')
+    : null;
+  const linksToStmt = hasLinks
+    ? db.prepare('SELECT alias_id AS id FROM product_links WHERE target_id = ? ORDER BY alias_id ASC LIMIT ?')
+    : null;
+
+  /** Writes the identity links of a CaptureEvent's props.record; a missing or invalid record writes none. */
+  function writeLinks(props: unknown): void {
+    if (!insLink) return;
+    let links;
+    try {
+      links = identityLinks(validateProductRecord((props as { record?: unknown }).record));
+    } catch {
+      return;
+    }
+    for (const l of links) insLink.run(l.alias, l.target);
+  }
+
+  function linkLimit(limit: number): number {
+    if (!Number.isFinite(limit)) throw new ValidationError('limit: must be a finite number');
+    return Math.min(MAX_LINK_LIMIT, Math.max(1, Math.trunc(limit)));
+  }
+
+  if (!readOnly) {
+    const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+    if (version > SCHEMA_VERSION) throw new Error('database schema is newer than this program');
+    if (version < SCHEMA_VERSION) {
+      db.exec('BEGIN');
+      try {
+        for (const row of db.prepare("SELECT props FROM nodes WHERE type = 'CaptureEvent'").iterate()) {
+          writeLinks(JSON.parse((row as { props: string }).props));
+        }
+        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+        db.exec('COMMIT');
+      } catch (err) {
+        db.exec('ROLLBACK');
+        throw err;
+      }
+    }
+  }
+
   function mergeInner(graph: LocalGraph): MergeResult {
     const at = graph.capturedAt;
     let nodesInserted = 0;
     let nodesUpdated = 0;
     let edgesInserted = 0;
     for (const node of graph.nodes) {
+      if (node.type === 'CaptureEvent') writeLinks(node.props);
       const row = getRow.get(node.id) as NodeRow | undefined;
       if (!row) {
         insNode.run(node.id, node.type, JSON.stringify(node.props), at, at);
@@ -111,6 +172,14 @@ export function openStore(path: string, opts?: { readonly readOnly?: boolean }):
     },
     edgesFrom: (id, type) => (fromStmt.all(id, type ?? null) as unknown as EdgeRow[]).map(toEdge),
     edgesTo: (id, type) => (toStmt.all(id, type ?? null) as unknown as EdgeRow[]).map(toEdge),
+    linksFrom: (id, limit) => {
+      const n = linkLimit(limit);
+      return linksFromStmt ? (linksFromStmt.all(id, n) as unknown as { id: string }[]).map((r) => r.id) : [];
+    },
+    linksTo: (id, limit) => {
+      const n = linkLimit(limit);
+      return linksToStmt ? (linksToStmt.all(id, n) as unknown as { id: string }[]).map((r) => r.id) : [];
+    },
     stats: () => ({
       nodes: (countNodes.get() as { n: number }).n,
       edges: (countEdges.get() as { n: number }).n,
