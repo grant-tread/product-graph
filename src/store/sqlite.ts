@@ -24,9 +24,10 @@ const toEdge = (r: EdgeRow): GraphEdge => ({
 });
 const escapeLike = (s: string): string => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 
-export function openStore(path: string): GraphStore {
-  const db = new DatabaseSync(path);
-  db.exec(SCHEMA_SQL);
+export function openStore(path: string, opts?: { readonly readOnly?: boolean }): GraphStore {
+  const readOnly = opts?.readOnly === true;
+  const db = readOnly ? new DatabaseSync(path, { readOnly: true }) : new DatabaseSync(path);
+  if (!readOnly) db.exec(SCHEMA_SQL);
 
   const getRow = db.prepare('SELECT * FROM nodes WHERE id = ?');
   const insNode = db.prepare('INSERT INTO nodes (id, type, props, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)');
