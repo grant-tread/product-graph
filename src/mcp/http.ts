@@ -1,0 +1,113 @@
+import { createServer } from 'node:http';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import type { GraphReader } from '../types.ts';
+import { handleMessage, SUPPORTED_PROTOCOL_VERSIONS } from './server.ts';
+import { checkRequest, MAX_BODY_BYTES } from './http-policy.ts';
+import type { HttpConfig } from './http-policy.ts';
+
+export interface HttpServerOptions {
+  readonly handle?: (reader: GraphReader, msg: unknown) => object | null; // default handleMessage
+  readonly idleTimeoutMs?: number;    // default 30000
+  readonly requestTimeoutMs?: number; // default 15000
+}
+
+const HEADERS_TIMEOUT_MS = 10_000;
+const KEEP_ALIVE_TIMEOUT_MS = 5_000;
+const CONNECTIONS_CHECK_MS = 1_000; // how often node enforces requestTimeout (its default is 30 s)
+const BARE_400 = 'HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n';
+
+type Reply = { readonly status: number; readonly body: object | null };
+
+const rpcError = (code: number, message: string) => ({ jsonrpc: '2.0', id: null, error: { code, message } });
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const noop = () => {};
+
+/** Maps one complete request body to the status and JSON body to send. */
+function answer(handle: NonNullable<HttpServerOptions['handle']>, reader: GraphReader, raw: Buffer): Reply {
+  let msg: unknown;
+  try {
+    msg = JSON.parse(raw.toString('utf8'));
+  } catch {
+    return { status: 400, body: rpcError(-32700, 'Parse error') };
+  }
+  // A response from the client: we never send requests, so there is nothing to match it to.
+  if (isObj(msg) && typeof msg.method !== 'string' && ('result' in msg || 'error' in msg)) return { status: 202, body: null };
+  let out: object | null;
+  try {
+    out = handle(reader, msg);
+  } catch {
+    return { status: 500, body: rpcError(-32603, 'Internal error') };
+  }
+  if (out === null) return { status: 202, body: null };
+  const code = (out as { error?: { code?: unknown } }).error?.code;
+  return { status: code === -32600 || code === -32700 ? 400 : 200, body: out };
+}
+
+/** Serves MCP Streamable HTTP (stateless, POST-only, JSON responses) on MCP_PATH. Returned server is not listening. */
+export function createMcpHttpServer(reader: GraphReader, cfg: HttpConfig, opts?: HttpServerOptions): Server {
+  const handle = opts?.handle ?? handleMessage;
+  const idleTimeoutMs = opts?.idleTimeoutMs ?? 30_000;
+  const requestTimeoutMs = opts?.requestTimeoutMs ?? 15_000;
+
+  function onRequest(req: IncomingMessage, res: ServerResponse): void {
+    req.on('error', noop); // aborted or reset sockets must never throw
+    res.on('error', noop);
+    let responded = false;
+    const reply = (status: number, body: object | null, extra?: { readonly [name: string]: string }, close = false): void => {
+      if (responded) return;
+      responded = true;
+      const payload = body === null ? '' : JSON.stringify(body);
+      const headers = {
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        ...(body !== null && { 'Content-Type': 'application/json' }),
+        'Content-Length': String(Buffer.byteLength(payload)),
+        ...extra,
+        ...(close && { Connection: 'close' }),
+      };
+      if (close) res.once('finish', () => req.socket.destroy());
+      res.writeHead(status, headers).end(payload);
+    };
+
+    const rejection = checkRequest({ method: req.method, url: req.url, headers: req.headers }, cfg, SUPPORTED_PROTOCOL_VERSIONS);
+    if (rejection !== null) {
+      reply(rejection.status, rpcError(-32000, rejection.message), rejection.headers, rejection.status === 413);
+      return;
+    }
+
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on('data', (chunk: Buffer) => {
+      if (responded) return; // after a 413: discard until the socket is destroyed
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        chunks.length = 0;
+        reply(413, rpcError(-32000, 'payload too large'), undefined, true);
+        return;
+      }
+      chunks.push(chunk);
+    });
+    // 'end' never fires for an aborted request, so nothing is handled or written then.
+    req.on('end', () => {
+      if (responded) return;
+      const r = answer(handle, reader, Buffer.concat(chunks));
+      reply(r.status, r.body);
+    });
+  }
+
+  const server = createServer({
+    headersTimeout: Math.min(HEADERS_TIMEOUT_MS, requestTimeoutMs), // node requires headersTimeout <= requestTimeout
+    requestTimeout: requestTimeoutMs,
+    connectionsCheckingInterval: Math.min(CONNECTIONS_CHECK_MS, requestTimeoutMs),
+  }, onRequest);
+  server.keepAliveTimeout = Math.min(KEEP_ALIVE_TIMEOUT_MS, idleTimeoutMs); // between requests this replaces the idle timeout
+  server.maxHeadersCount = 64;
+  server.maxConnections = 64;
+  server.maxRequestsPerSocket = 1000;
+  server.setTimeout(idleTimeoutMs, (socket) => socket.destroy());
+  server.on('clientError', (_err, socket) => {
+    if (socket.writable) socket.end(BARE_400);
+    else socket.destroy();
+  });
+  return server;
+}
