@@ -57,10 +57,54 @@ test('tools succeed on the lamp', () => {
   assert.equal(got.isError, undefined);
   assert.equal(JSON.parse(got.content[0].text).name, 'Aurora Table Lamp');
   const found = JSON.parse(call('search_products', { query: 'lamp', limit: 5 }).result.content[0].text);
-  assert.equal(found.length, 1);
-  assert.equal(JSON.parse(call('search_products', { query: '' }).result.content[0].text).length, 1);
+  assert.ok(Array.isArray(found.products));
+  assert.equal(found.products.length, 1);
+  assert.equal(found.truncated, false);
+  const all = JSON.parse(call('search_products', { query: '' }).result.content[0].text);
+  assert.equal(all.products.length, 1);
+  assert.equal(all.truncated, false);
   const hist = JSON.parse(call('price_history', { productId: LAMP }).result.content[0].text);
   assert.equal(hist[0].price, '49.99');
+});
+
+test('search_products description explains truncated', () => {
+  const tool = rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).result.tools.find((t: any) => t.name === 'search_products');
+  assert.match(tool.description, /\{products, truncated\}/);
+  assert.match(tool.description, /truncated: true/);
+});
+
+test('search_products reports truncated when the read budget is spent', () => {
+  const HITS = 2_000;
+  const lampNode = store.getNode(LAMP)!;
+  const cloneId = (i: number) => `product:gtin:clone${i}`;
+  const isClone = (id: string) => id.startsWith('product:gtin:clone');
+  const fake = {
+    ...store,
+    stats: () => store.stats(),
+    getNode: (id: string) => (isClone(id) ? { ...lampNode, id } : store.getNode(id)),
+    findNodes: (q: any) =>
+      q.type === 'Product' && q.text !== undefined
+        ? Array.from({ length: HITS }, (_, i) => ({ ...lampNode, id: cloneId(i) }))
+        : store.findNodes(q),
+    edgesFrom: (id: string, t?: any) => store.edgesFrom(isClone(id) ? LAMP : id, t),
+    edgesTo: (id: string, t?: any) => store.edgesTo(isClone(id) ? LAMP : id, t),
+  };
+  const r = handleMessage(fake as any, {
+    jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_products', arguments: { query: 'lamp', limit: 100 } },
+  }) as any;
+  const body = JSON.parse(r.result.content[0].text);
+  assert.equal(body.truncated, true);
+  assert.ok(body.products.length < HITS);
+});
+
+test('initialize reports 0.6.0', () => {
+  const r = rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }).result;
+  assert.equal(r.serverInfo.version, '0.6.0');
+});
+
+test('server/discover is unknown here, so stdio clients fall back to initialize', () => {
+  const r = rpc({ jsonrpc: '2.0', id: 1, method: 'server/discover' });
+  assert.equal(r.error.code, -32601);
 });
 
 test('tool errors are isError results, one line', () => {
