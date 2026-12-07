@@ -188,3 +188,77 @@ test('end to end over stdio', async () => {
   assert.equal(lines[4].error.code, -32700);
   assert.equal(JSON.parse(lines[3].result.content[0].text).name, 'Aurora Table Lamp');
 });
+
+const PING = (id: number) => JSON.stringify({ jsonrpc: '2.0', id, method: 'ping' }) + '\n';
+const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test('non-string tool name, missing or non-object params, null limit', () => {
+  const weird = rpc({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: { toString: 1 } } });
+  assert.equal(weird.id, 7);
+  assert.equal(weird.error.code, -32602);
+  for (const params of [undefined, null, 'x', [1]]) {
+    const r = rpc({ jsonrpc: '2.0', id: 8, method: 'tools/call', ...(params === undefined ? {} : { params }) });
+    assert.equal(r.id, 8);
+    assert.equal(r.error.code, -32602);
+  }
+  const r = call('search_products', { query: 'a', limit: null }).result;
+  assert.equal(r.isError, true);
+  assert.match(r.content[0].text, /limit/);
+});
+
+test('serveStdio: overflow line split across many chunks gets one parse error', async () => {
+  const { PassThrough } = await import('node:stream');
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const done = serveStdio(store, input, output);
+  const big = 'x'.repeat(1_200_000);
+  for (let i = 0; i < big.length; i += 50_000) {
+    input.write(big.slice(i, i + 50_000));
+    await tick(0);
+  }
+  input.write('\n' + PING(5));
+  input.end();
+  await done;
+  output.end();
+  const lines = (output.read() as Buffer).toString().trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(lines.map((l) => l.id), [null, 5]);
+  assert.equal(lines[0].error.code, -32700);
+});
+
+test('serveStdio: stops reading while output is full, loses nothing', async () => {
+  const { PassThrough, Writable } = await import('node:stream');
+  const received: string[] = [];
+  let open = false;
+  let pending: (() => void) | null = null;
+  const output = new Writable({
+    highWaterMark: 16,
+    write(chunk, _e, cb) {
+      received.push(chunk.toString());
+      if (open) cb(); else pending = cb;
+    },
+  });
+  const input = new PassThrough();
+  const N = 2000;
+  const done = serveStdio(store, input, output);
+  for (let i = 1; i <= N; i++) input.write(PING(i));
+  input.end();
+  await tick(100);
+  assert.equal(received.length, 1); // output stuck: nothing more written, reading paused
+  assert.ok(output.writableLength < 100);
+  open = true;
+  (pending as (() => void) | null)?.();
+  await done;
+  const ids = received.join('').trim().split('\n').map((l) => JSON.parse(l).id);
+  assert.deepEqual(ids, Array.from({ length: N }, (_, i) => i + 1));
+});
+
+test('serveStdio: output error (EPIPE) ends serving cleanly', async () => {
+  const { PassThrough, Writable } = await import('node:stream');
+  const output = new Writable({ write(_c, _e, cb) { cb(new Error('write EPIPE')); } });
+  const input = new PassThrough();
+  const done = serveStdio(store, input, output);
+  input.write(PING(1));
+  await tick(20);
+  input.write(PING(2)); // input stays open: serving must still end
+  await done;
+});

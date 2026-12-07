@@ -67,7 +67,7 @@ function callTool(reader: GraphReader, name: string, rawArgs: unknown): object {
     if (bad) return toolError(bad);
     const query = strArg(args, 'query', 0, 200);
     if (query === null) return toolError('query must be a string of 0..200 characters');
-    const limit = args.limit ?? DEFAULT_LIMIT;
+    const limit = 'limit' in args ? args.limit : DEFAULT_LIMIT;
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 100) {
       return toolError('limit must be an integer 1..100');
     }
@@ -115,7 +115,7 @@ export function handleMessage(reader: GraphReader, msg: unknown): object | null 
       case 'tools/call': {
         const name = params.name;
         if (typeof name !== 'string' || !TOOLS.some((t) => t.name === name)) {
-          return fail(id, -32602, `Unknown tool: ${String(name).slice(0, 100)}`);
+          return fail(id, -32602, `Unknown tool: ${typeof name === 'string' ? name.slice(0, 100) : typeof name}`);
         }
         try {
           return ok(id, callTool(reader, name, params.arguments));
@@ -145,24 +145,42 @@ function handleLine(reader: GraphReader, line: string): object | null {
 
 /** Reads newline-delimited JSON from input, writes one JSON response per line to output. */
 export async function serveStdio(reader: GraphReader, input: NodeJS.ReadableStream, output: NodeJS.WritableStream): Promise<void> {
-  const send = (r: object | null) => { if (r !== null) output.write(JSON.stringify(r) + '\n'); };
+  let closed = false; // output failed (e.g. EPIPE): stop serving quietly
+  output.on('error', () => {
+    closed = true;
+    (input as { destroy?: () => void }).destroy?.(); // ends the read loop
+  });
+  // Resolves when the write buffer drains; also on error/close so we never hang.
+  const drained = () => new Promise<void>((res) => {
+    const done = () => { output.off('drain', done); output.off('close', done); output.off('error', done); res(); };
+    output.once('drain', done); output.once('close', done); output.once('error', done);
+  });
+  const send = async (r: object | null) => {
+    if (r === null || closed) return;
+    if (!output.write(JSON.stringify(r) + '\n')) await drained(); // backpressure: pauses reading
+  };
   let buf = '';
   let overflow = false; // inside an oversized line: drop until its newline
   input.setEncoding('utf8');
-  for await (const chunk of input) {
-    buf += chunk as string;
-    let nl: number;
-    while ((nl = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, nl);
-      buf = buf.slice(nl + 1);
-      if (overflow) overflow = false;
-      else send(handleLine(reader, line));
+  try {
+    for await (const chunk of input) {
+      if (closed) break;
+      buf += chunk as string;
+      let nl: number;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        if (overflow) overflow = false;
+        else await send(handleLine(reader, line));
+      }
+      if (!overflow && buf.length > MAX_LINE_BYTES) {
+        await send(fail(null, -32700, 'Parse error'));
+        overflow = true;
+      }
+      if (overflow) buf = '';
     }
-    if (!overflow && buf.length > MAX_LINE_BYTES) {
-      send(fail(null, -32700, 'Parse error'));
-      overflow = true;
-    }
-    if (overflow) buf = '';
+    if (!overflow && buf !== '') await send(handleLine(reader, buf));
+  } catch (e) {
+    if (!closed) throw e;
   }
-  if (!overflow && buf !== '') send(handleLine(reader, buf));
 }
