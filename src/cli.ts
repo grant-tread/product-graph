@@ -76,11 +76,8 @@ async function serveHttp(path: string, host: string | undefined, port: string | 
     store.close();
     throw new Error(`mcp-http: ${(e as Error).message}`);
   }
-  const shown = cfg.host.includes(':') ? `[${cfg.host}]` : cfg.host;
-  if (cfg.token === null) console.error('warning: no token set; any local process can read the graph');
-  if (!isLoopbackHost(cfg.host)) console.error('warning: plain HTTP on a non-loopback address; put TLS in front');
-  console.error(`product-graph mcp-http listening on http://${shown}:${actual}/mcp (auth: ${cfg.token === null ? 'none' : 'bearer'})`);
   return new Promise((resolve) => {
+    // Handlers come first: a signal sent on seeing the listening line must not hit the default action.
     let stopping = false;
     const stop = (): void => {
       if (stopping) return;
@@ -90,6 +87,10 @@ async function serveHttp(path: string, host: string | undefined, port: string | 
     };
     process.on('SIGINT', stop);
     process.on('SIGTERM', stop);
+    const shown = cfg.host.includes(':') ? `[${cfg.host}]` : cfg.host;
+    if (cfg.token === null) console.error('warning: no token set; any local process can read the graph');
+    if (!isLoopbackHost(cfg.host)) console.error('warning: plain HTTP on a non-loopback address; put TLS in front');
+    console.error(`product-graph mcp-http listening on http://${shown}:${actual}/mcp (auth: ${cfg.token === null ? 'none' : 'bearer'})`);
   });
 }
 
