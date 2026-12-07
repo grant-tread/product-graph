@@ -45,6 +45,9 @@ test('gtinFrom', () => {
   assert.equal(gtinFrom('4006-3813-33931'), '04006381333931');
   assert.equal(gtinFrom('123'), null);
   assert.equal(gtinFrom(null), null);
+  assert.equal(gtinFrom({ toString: 1 }), null);
+  assert.equal(gtinFrom(['12345670']), null);
+  assert.equal(gtinFrom(NaN), null);
 });
 
 test('priceOf', () => {

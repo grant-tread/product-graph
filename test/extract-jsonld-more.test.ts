@@ -78,7 +78,63 @@ test('group without usable variants is emitted itself', () => {
 test('isVariantOf inherits (inline and by @id)', () => {
   const group = { '@type': 'ProductGroup', '@id': '#g', name: 'G', brand: 'B' };
   const r = run({ '@graph': [group, { '@type': 'Product', name: 'P1', isVariantOf: { '@id': '#g' } }, { '@type': 'Product', name: 'P2', isVariantOf: group }] });
-  assert.deepEqual(r.map((x) => [x.name, x.brand]), [['G', 'B'], ['P1', 'B'], ['P2', 'B']]);
+  // a group reached only through isVariantOf is not also emitted itself
+  assert.deepEqual(r.map((x) => [x.name, x.brand]), [['P1', 'B'], ['P2', 'B']]);
+});
+
+test('isVariantOf inherits category and images', () => {
+  const g = { '@type': 'ProductGroup', '@id': '#g', name: 'G', category: 'A > B', image: '/g.jpg' };
+  const r = run({ '@graph': [{ '@type': 'Product', name: 'P', isVariantOf: { '@id': '#g' } }, g] });
+  assert.deepEqual(r.map((x) => [x.name, x.category, x.images]), [['P', ['A', 'B'], ['https://shop.example.org/g.jpg']]]);
+});
+
+test('group listed before its standalone variant: order is first sighting', () => {
+  const r = run({ '@graph': [
+    { '@type': 'Product', name: 'First' },
+    { '@type': 'ProductGroup', name: 'G', brand: 'B', hasVariant: [{ '@id': '#v' }, { '@type': 'Product', name: 'Inline' }] },
+    { '@type': 'Product', '@id': '#v', name: 'V' },
+  ] });
+  assert.deepEqual(r.map((x) => [x.name, x.brand]), [['First', null], ['V', 'B'], ['Inline', 'B']]);
+});
+
+test('variant listed in two groups is emitted once, with the first group', () => {
+  const v = { '@type': 'Product', '@id': '#v', name: 'V' };
+  const r = run({ '@graph': [
+    v,
+    { '@type': 'ProductGroup', name: 'G1', brand: 'One', hasVariant: [{ '@id': '#v' }] },
+    { '@type': 'ProductGroup', name: 'G2', brand: 'Two', hasVariant: [{ '@id': '#v' }] },
+  ] });
+  assert.deepEqual(r.map((x) => [x.name, x.brand]), [['V', 'One']]);
+});
+
+test('hasVariant pointing at a ProductGroup is ignored', () => {
+  const r = run({ '@graph': [
+    { '@type': 'ProductGroup', '@id': '#a', name: 'A', hasVariant: [{ '@id': '#b' }] },
+    { '@type': 'ProductGroup', '@id': '#b', name: 'B', hasVariant: [{ '@id': '#a' }, { '@type': 'ProductGroup', name: 'C' }] },
+  ] });
+  assert.deepEqual(r.map((x) => x.name), ['A', 'B']);
+});
+
+test('priceCurrency must be valid as written', () => {
+  const r = run({ '@type': 'Product', name: 'A', offers: [offer('1'), { ...offer('2'), priceCurrency: ' USD ' }, { ...offer('3'), priceCurrency: 'usd' }] });
+  assert.deepEqual(r[0]!.offers.map((o) => o.price), ['1']);
+});
+
+test('objects in scalar fields never throw', () => {
+  const o = { toString: 1, valueOf: 1 };
+  const r = run({ '@type': 'Product', name: 'x', gtin: o, gtin13: o, sku: o, mpn: o, brand: o, category: o, image: o, description: o,
+    offers: { '@type': 'Offer', price: o, priceCurrency: o, availability: o, seller: o, url: o } });
+  assert.equal(r.length, 1);
+  assert.equal(r[0]!.gtin, null);
+});
+
+test('many products pointing at one group with many images stay linear', () => {
+  const image = Array.from({ length: 3000 }, (_, i) => `/i${i}.jpg`);
+  const nodes = Array.from({ length: 3000 }, () => ({ '@type': 'Product', isVariantOf: { '@id': 'g' } }));
+  const body = JSON.stringify({ '@graph': [{ '@type': 'ProductGroup', '@id': 'g', image }, ...nodes] });
+  const t0 = performance.now();
+  jsonLdExtractor.extract({ ...base, body });
+  assert.ok(performance.now() - t0 < 500);
 });
 
 test('hasVariant capped at 100 items', () => {

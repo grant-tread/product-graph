@@ -44,10 +44,10 @@ function imagesOf(v: unknown, base: string): readonly string[] {
 
 function offerOf(o: Obj, base: string, aggregate: boolean): OfferRecord | null {
   const price = (aggregate ? priceOf(own(o, 'lowPrice')) : null) ?? priceOf(own(o, 'price'));
-  const rawCur = str(own(o, 'priceCurrency'));
-  const cur = currencyOf(rawCur);
-  // Existing behaviour: a lowercase currency is rejected, not repaired.
-  if (price === null || cur === null || cur !== rawCur) return null;
+  const rawCur = own(o, 'priceCurrency');
+  // JSON-LD: the currency must be valid as written (no trimming or case repair).
+  const cur = typeof rawCur === 'string' && /^[A-Z]{3}$/.test(rawCur) ? currencyOf(rawCur) : null;
+  if (price === null || cur === null) return null;
   return {
     price,
     priceCurrency: cur,
@@ -95,9 +95,8 @@ function sharedOf(p: Obj, base: string): Shared {
   };
 }
 
-function productOf(p: Obj, input: CaptureInput, group: Obj | null): ProductRecord | null {
+function productOf(p: Obj, input: CaptureInput, g: Shared | null): ProductRecord | null {
   const own_ = sharedOf(p, input.url);
-  const g = group === null ? null : sharedOf(group, input.url);
   const name = own_.name ?? g?.name ?? null;
   if (name === null) return null;
   return {
@@ -158,27 +157,44 @@ function variantsOf(group: Obj, ids: ReadonlyMap<string, Obj>): readonly Obj[] {
 function productsIn(doc: unknown, input: CaptureInput, limit: number): readonly ProductRecord[] {
   const { nodes, ids } = findNodes(doc);
   const groupOf = new Map<Obj, Obj>(); // variant -> first group that lists it
+  const hasVariants = new Set<Obj>(); // groups with at least one usable variant, by either direction
+  const variantsByGroup = new Map<Obj, readonly Obj[]>();
   for (const n of nodes) {
     if (!isGroup(n)) continue;
-    for (const v of variantsOf(n, ids)) if (!groupOf.has(v)) groupOf.set(v, n);
+    const vs = variantsOf(n, ids);
+    variantsByGroup.set(n, vs);
+    if (vs.length > 0) hasVariants.add(n);
+    for (const v of vs) if (!groupOf.has(v)) groupOf.set(v, n);
   }
+  for (const n of nodes) {
+    if (isGroup(n) || groupOf.has(n)) continue;
+    const parent = resolve(own(n, 'isVariantOf'), ids);
+    if (parent !== null && isGroup(parent)) {
+      groupOf.set(n, parent);
+      hasVariants.add(parent);
+    }
+  }
+  const shared = new Map<Obj, Shared>(); // each group's shared fields are computed once (fan-in stays linear)
+  const sharedOfGroup = (g: Obj): Shared => {
+    let s = shared.get(g);
+    if (s === undefined) shared.set(g, (s = sharedOf(g, input.url)));
+    return s;
+  };
   const done = new Set<Obj>();
   const out: ProductRecord[] = [];
   const emit = (p: Obj, group: Obj | null): void => {
     if (done.has(p) || out.length >= limit) return;
     done.add(p);
-    const r = productOf(p, input, group);
+    const r = productOf(p, input, group === null ? null : sharedOfGroup(group));
     if (r !== null) out.push(r);
   };
   for (const n of nodes) {
     if (out.length >= limit) break;
     if (isGroup(n)) {
-      const vs = variantsOf(n, ids);
-      if (vs.length === 0) emit(n, null);
-      for (const v of vs) emit(v, groupOf.get(v) ?? n);
+      if (!hasVariants.has(n)) emit(n, null);
+      for (const v of variantsByGroup.get(n) ?? []) emit(v, groupOf.get(v) ?? n);
     } else {
-      const parent = groupOf.get(n) ?? resolve(own(n, 'isVariantOf'), ids);
-      emit(n, parent !== null && isGroup(parent) ? parent : null);
+      emit(n, groupOf.get(n) ?? null);
     }
   }
   return out;

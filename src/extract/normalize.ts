@@ -50,6 +50,7 @@ export function absUrl(v: unknown, base: string): string | null {
 }
 
 export function gtinFrom(raw: unknown): string | null {
+  if (typeof raw !== 'string' && !(typeof raw === 'number' && Number.isFinite(raw))) return null;
   const digits = String(raw).replace(/\D/g, '');
   return [8, 12, 13, 14].includes(digits.length) ? digits.padStart(14, '0') : null;
 }
