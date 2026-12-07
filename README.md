@@ -106,16 +106,18 @@ The token comes from the environment only, never a flag. Status codes, first fai
 
 | Status | When |
 | --- | --- |
-| 403 | non-loopback `Host` on a loopback bind (`host not allowed`); `Origin` not allowed |
+| 403 | on a loopback bind, `Host` is not exactly `localhost`, `127.0.0.1` or `[::1]` with a port equal to `--port` (any port when `--port 0`), or is missing or duplicated (`host not allowed`); `Origin` not allowed |
 | 401 | token set and `Authorization: Bearer` missing or wrong (`WWW-Authenticate` sent) |
 | 404 | path is not exactly `/mcp` |
 | 405 | method is not POST (`Allow: POST`) |
 | 415 | content type is not `application/json` |
 | 406 | `Accept` excludes `application/json` |
-| 400 | unsupported `MCP-Protocol-Version`, bad `Content-Length`, bad JSON, batch array |
+| 400 | unsupported `MCP-Protocol-Version`, bad `Content-Length`, duplicate `Origin`, `Authorization`, `Content-Type` or `Accept` headers, bad JSON, batch array |
 | 413 | body over 1 MB |
 | 202 | notification or client response (no body) |
 | 500 | handler threw |
+
+Behind a port-forward or a proxy that rewrites `Host` (for example to a public name or a different port), requests get 403 `host not allowed`; make the proxy pass a loopback `Host` with the server's port.
 
 ```sh
 claude mcp add --transport http product-graph http://127.0.0.1:3920/mcp --header "Authorization: Bearer $PRODUCT_GRAPH_HTTP_TOKEN"
