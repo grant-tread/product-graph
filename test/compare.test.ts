@@ -144,6 +144,37 @@ test('150 sellers in one currency gives 100 and truncated', () => {
   assert.equal(r.truncated, true);
 });
 
+test('exactly 100 sellers in one currency is not truncated', () => {
+  const f = fixture();
+  for (let i = 0; i < 100; i++) addOffer(f, G, `offer:${String(i).padStart(3, '0')}`, `s${i}`, o('5.00', T1));
+  const r = compare(f)!;
+  assert.equal(r.currencies[0].offers.length, 100);
+  assert.equal(r.truncated, false);
+});
+
+test('availability, url and capturedAt pass through', () => {
+  const f = fixture();
+  addOffer(f, G, 'offer:1', 'Amy', { ...o('5.00', T2), availability: 'InStock', url: 'https://amy.test/w' });
+  const [x] = compare(f)!.currencies[0].offers;
+  assert.equal(x.availability, 'InStock');
+  assert.equal(x.url, 'https://amy.test/w');
+  assert.equal(x.capturedAt, T2);
+});
+
+test('one seller under two member nodes shows only the later offer', () => {
+  const f = fixture();
+  addOffer(f, G, 'offer:old', 'Amy', o('1.00', T1));
+  addOffer(f, M, 'offer:new', 'Amy', o('9.00', T2));
+  assert.deepEqual(prices(f), ['Amy:9.00']);
+});
+
+test('one offer reachable from two member nodes appears once', () => {
+  const f = fixture();
+  addOffer(f, G, 'offer:1', 'Amy', o('5.00', T1));
+  f.edges.push(edge(M, 'offers', 'offer:1'));
+  assert.deepEqual(compare(f)!.currencies[0].offers.map((x) => x.offerId), ['offer:1']);
+});
+
 test('truncated also follows the group', () => {
   const f = fixture();
   f.links = Array.from({ length: 250 }, (_, i): [string, string] => [`product:sku:h.test:${String(i).padStart(3, '0')}`, G]);
