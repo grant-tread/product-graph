@@ -69,12 +69,15 @@ async function serveHttp(path: string, host: string | undefined, port: string | 
   if (!isLoopbackHost(cfg.host)) console.error('warning: plain HTTP on a non-loopback address; put TLS in front');
   console.error(`product-graph mcp-http listening on http://${shown}:${actual}/mcp (auth: ${cfg.token === null ? 'none' : 'bearer'})`);
   return new Promise((resolve) => {
+    let stopping = false;
     const stop = (): void => {
+      if (stopping) return;
+      stopping = true;
       server.close(() => { store.close(); resolve(MCP_DONE); });
       server.closeAllConnections();
     };
-    process.once('SIGINT', stop);
-    process.once('SIGTERM', stop);
+    process.on('SIGINT', stop);
+    process.on('SIGTERM', stop);
   });
 }
 

@@ -118,3 +118,11 @@ test('a port already in use exits 1 with one error line', async (t) => {
   assert.equal(r.status, 1);
   assert.match(r.stderr, /^error: mcp-http: .*EADDRINUSE/m);
 });
+
+test('SIGINT then SIGTERM back to back still exits 0 without a stack trace', async (t) => {
+  const s = await start(t, ['--db', buildDb(), '--port', '0']);
+  s.child.kill('SIGINT');
+  s.child.kill('SIGTERM');
+  assert.equal(await s.exited, 0);
+  assert.doesNotMatch(s.stderr(), /\n\s+at |database is not open/);
+});
