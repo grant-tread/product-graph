@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { openStore } from '../src/store/sqlite.ts';
+import { SCHEMA_VERSION } from '../src/store/schema.ts';
 import { buildLocalGraph } from '../src/graph/build.ts';
 import { ValidationError } from '../src/validate.ts';
 import type { LocalGraph, ProductRecord } from '../src/types.ts';
@@ -29,7 +30,7 @@ const rows = (file: string, sql: string): unknown[] => {
 };
 const linkRows = (file: string) => rows(file, 'SELECT * FROM product_links ORDER BY alias_id, target_id');
 const dump = (file: string) => [rows(file, 'SELECT * FROM nodes ORDER BY id'), rows(file, 'SELECT * FROM edges ORDER BY id')];
-const raw2 = (file: string) => { const d = new DatabaseSync(file); d.exec('PRAGMA user_version = 2'); d.close(); };
+const raw2 = (file: string) => { const d = new DatabaseSync(file); d.exec(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`); d.close(); };
 const withCaptureProps = (g: LocalGraph, f: (p: Record<string, unknown>) => Record<string, unknown>): LocalGraph =>
   ({ ...g, nodes: g.nodes.map((n) => (n.type === 'CaptureEvent' ? { ...n, props: f(n.props) as typeof n.props } : n)) });
 
@@ -116,7 +117,7 @@ test('migration backfills links once and leaves nodes and edges alone', () => {
   openStore(file).close();
   assert.deepEqual(linkRows(file), expected);
   assert.deepEqual(dump(file), before);
-  assert.deepEqual(rows(file, 'PRAGMA user_version'), [{ user_version: 1 }]);
+  assert.deepEqual(rows(file, 'PRAGMA user_version'), [{ user_version: SCHEMA_VERSION }]);
   openStore(file).close();
   assert.deepEqual(linkRows(file), expected);
   assert.deepEqual(dump(file), before);
@@ -126,7 +127,7 @@ test('newer schema version refuses read-write open', () => {
   const file = tmp();
   openStore(file).close();
   const raw = new DatabaseSync(file);
-  raw.exec('PRAGMA user_version = 2');
+  raw.exec(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`);
   raw.close();
   assert.throws(() => openStore(file), /database schema is newer than this program/);
   raw2(file);

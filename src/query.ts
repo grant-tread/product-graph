@@ -1,5 +1,5 @@
 import type {
-  EdgeType, GraphNode, GraphReader, PriceObservation, ProductGroup, SchemaOrgOffer, SchemaOrgProduct,
+  EdgeType, FindQuery, GraphNode, GraphReader, PriceObservation, ProductGroup, SchemaOrgOffer, SchemaOrgProduct,
 } from './types.ts';
 import { canonicalId, productGroup } from './graph/identity.ts';
 import { observationsOf, type Observation } from './observations.ts';
@@ -95,11 +95,50 @@ export function getProduct(reader: GraphReader, productId: string): SchemaOrgPro
   return merged === null ? null : toProduct(reader, merged);
 }
 
+export const MAX_SEARCH_READS = 20_000;
+export interface SearchResult { readonly products: readonly SchemaOrgProduct[]; readonly truncated: boolean }
+
+const BUDGET_SPENT = Symbol('search budget spent');
+
+/** Counts every reader call; the check runs before the call, so at most maxReads reach the inner reader. */
+function budgeted(inner: GraphReader, maxReads: number): GraphReader {
+  let left = maxReads;
+  const spend = <A extends unknown[], R>(f: (...a: A) => R) => (...a: A): R => {
+    if (left <= 0) throw BUDGET_SPENT;
+    left -= 1;
+    return f(...a);
+  };
+  return {
+    getNode: spend((id: string) => inner.getNode(id)),
+    findNodes: spend((q: FindQuery) => inner.findNodes(q)),
+    edgesFrom: spend((id: string, t?: EdgeType) => inner.edgesFrom(id, t)),
+    edgesTo: spend((id: string, t?: EdgeType) => inner.edgesTo(id, t)),
+    stats: spend(() => inner.stats()),
+    ...(inner.linksFrom && { linksFrom: spend((id: string, n: number) => inner.linksFrom!(id, n)) }),
+    ...(inner.linksTo && { linksTo: spend((id: string, n: number) => inner.linksTo!(id, n)) }),
+  };
+}
+
+export function searchProductsWithin(
+  reader: GraphReader, text: string, limit = 20, maxReads = MAX_SEARCH_READS,
+): SearchResult {
+  const r = budgeted(reader, maxReads);
+  const products: SchemaOrgProduct[] = [];
+  try {
+    const canonicals = new Set(r.findNodes({ type: 'Product', text, limit }).map((n) => canonicalId(r, n.id)));
+    for (const id of canonicals) {
+      const p = getProduct(r, id);
+      if (p !== null) products.push(p);
+    }
+  } catch (e) {
+    if (e !== BUDGET_SPENT) throw e;
+    return { products: products, truncated: true };
+  }
+  return { products, truncated: false };
+}
+
 export function searchProducts(reader: GraphReader, text: string, limit = 20): readonly SchemaOrgProduct[] {
-  const canonicals = new Set(reader.findNodes({ type: 'Product', text, limit }).map((n) => canonicalId(reader, n.id)));
-  return [...canonicals]
-    .map((id) => getProduct(reader, id))
-    .filter((p): p is SchemaOrgProduct => p !== null);
+  return searchProductsWithin(reader, text, limit, Infinity).products;
 }
 
 export function priceHistory(reader: GraphReader, productId: string): readonly PriceObservation[] {

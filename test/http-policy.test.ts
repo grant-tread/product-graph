@@ -32,9 +32,11 @@ test('httpConfig rejects bad values without leaking the token', () => {
   const bad = (flags: object, env: Record<string, string>, name: string) =>
     assert.throws(() => httpConfig(flags, env), (e: Error) => e instanceof ConfigError && e.message.includes(name));
   bad({}, { PRODUCT_GRAPH_HTTP_HOST: 'example.com' }, 'PRODUCT_GRAPH_HTTP_HOST');
-  bad({ port: '70000' }, {}, 'PRODUCT_GRAPH_HTTP_PORT');
-  bad({ port: '-1' }, {}, 'PRODUCT_GRAPH_HTTP_PORT');
-  bad({ port: '123456' }, {}, 'PRODUCT_GRAPH_HTTP_PORT');
+  bad({}, { PRODUCT_GRAPH_HTTP_PORT: '70000' }, 'PRODUCT_GRAPH_HTTP_PORT');
+  bad({ port: '70000' }, {}, '--port');
+  bad({ port: '-1' }, {}, '--port');
+  bad({ port: '123456' }, {}, '--port');
+  bad({ host: 'example.com' }, {}, '--host');
   bad({}, { PRODUCT_GRAPH_HTTP_TOKEN: 'short' }, 'PRODUCT_GRAPH_HTTP_TOKEN');
   bad({}, { PRODUCT_GRAPH_HTTP_TOKEN: 'x'.repeat(31) }, 'openssl rand -base64 32');
   bad({}, { PRODUCT_GRAPH_HTTP_TOKEN: 'has space in it 1234567' }, 'PRODUCT_GRAPH_HTTP_TOKEN');
@@ -164,4 +166,61 @@ test('order: first failing rule wins', () => {
 test('rejection messages never echo header values', () => {
   const rej = checkRequest(req({ origin: 'http://evil.example' }), local, VERSIONS);
   assert.ok(!rej!.message.includes('evil'));
+});
+
+test('config errors name the flag when the flag was the source', () => {
+  const msg = (flags: object, env: Record<string, string>) => { try { httpConfig(flags, env); } catch (e) { return (e as Error).message; } return ''; };
+  assert.equal(msg({ port: '70000' }, {}), '--port must be an integer from 0 to 65535');
+  assert.equal(msg({ host: 'x.example' }, {}), '--host must be localhost or an IP address');
+  assert.match(msg({}, { PRODUCT_GRAPH_HTTP_PORT: '70000' }), /^PRODUCT_GRAPH_HTTP_PORT must/);
+  assert.match(msg({}, { PRODUCT_GRAPH_HTTP_HOST: 'x.example' }), /^PRODUCT_GRAPH_HTTP_HOST must/);
+  assert.doesNotMatch(msg({ port: '70000' }, {}), /PRODUCT_GRAPH/);
+});
+
+test('Host allows the bound literal address', () => {
+  const c: HttpConfig = { host: '127.0.0.2', port: 3920, token: null, allowedOrigins: [] };
+  for (const host of ['127.0.0.2:3920', '127.0.0.1:3920', 'localhost:3920']) assert.equal(status(req({ host }), c), null, host);
+  for (const host of ['127.0.0.3:3920', '127.0.0.2:3921', '127.0.0.2.attacker.example:3920', 'attacker.example:3920']) assert.equal(status(req({ host }), c), 403, host);
+  assert.equal(status(req({ host: '127.0.0.2:3920' }), { ...c, host: '127.0.0.1' }), 403);
+  assert.equal(status(req({ host: '[::1]:3920' }), { ...c, host: '::1' }), null);
+});
+
+test('Origin accepts explicit default ports only in canonical form', () => {
+  for (const origin of ['http://localhost:80', 'http://LOCALHOST:80', 'http://localhost']) assert.equal(status(req({ origin })), null, origin);
+  for (const origin of ['http://localhost:80/x', 'http://localhost:080']) assert.equal(status(req({ origin })), 403, origin);
+  const c: HttpConfig = { ...remote, allowedOrigins: ['https://app.example'] };
+  assert.equal(status(req({ ...auth, origin: 'https://app.example:443' }), c), null);
+});
+
+test('header arrays: one element is that value, more is a duplicate', () => {
+  assert.equal(status(req({ host: ['127.0.0.1:3920'], origin: ['http://localhost'], 'content-type': ['application/json'], accept: ['*/*'],
+    'mcp-protocol-version': ['2025-06-18'], 'content-length': ['5'], ...{ authorization: [`Bearer ${TOKEN}`] } }), secured), null);
+  assert.equal(status(req({ host: ['a', 'b'] })), 403);
+  for (const h of ['origin', 'authorization', 'content-type', 'mcp-protocol-version', 'content-length']) {
+    assert.equal(status(req({ ...auth, [h]: ['x', 'y'] }), secured), 400, h);
+  }
+  assert.equal(status(req({ accept: ['text/event-stream', 'application/json'] })), null);
+  assert.equal(status(req({ accept: ['text/event-stream', 'text/html'] })), 406);
+});
+
+test('2026-07-28 stays unsupported', () => {
+  const rej = checkRequest(req({ 'mcp-protocol-version': '2026-07-28' }), local, VERSIONS);
+  assert.deepEqual(rej, { status: 400, message: 'unsupported protocol version' });
+});
+
+test('duplicate headers are rejected as duplicates, whatever the values', () => {
+  const dup = { status: 400, message: 'duplicate header' };
+  const run = (headers: RequestMeta['headers']) => checkRequest(req(headers), local, VERSIONS);
+  assert.deepEqual(run({ 'mcp-protocol-version': ['2025-06-18', '2025-06-18'] }), dup);
+  assert.deepEqual(run({ 'content-length': ['5', '5'] }), dup);
+  assert.deepEqual(run({ origin: [] }), dup);
+  assert.equal(status(req({ host: [] })), 403);
+});
+
+test('a Host without a port means port 80', () => {
+  const at = (port: number): HttpConfig => ({ ...local, port });
+  for (const host of ['localhost', '127.0.0.1']) {
+    assert.equal(status(req({ host }), at(80)), null, host);
+    assert.equal(status(req({ host }), at(3920)), 403, host);
+  }
 });
