@@ -8,6 +8,7 @@ import { captureToGraphs } from '../src/pipeline.ts';
 import { openStore } from '../src/store/sqlite.ts';
 import { ValidationError } from '../src/validate.ts';
 import { handleMessage, serveStdio, SUPPORTED_PROTOCOL_VERSIONS } from '../src/mcp/server.ts';
+import { MAX_SEARCH_READS } from '../src/query.ts';
 
 const LAMP = 'product:gtin:04006381333931';
 const ROOT = new URL('..', import.meta.url);
@@ -71,30 +72,61 @@ test('search_products description explains truncated', () => {
   const tool = rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).result.tools.find((t: any) => t.name === 'search_products');
   assert.match(tool.description, /\{products, truncated\}/);
   assert.match(tool.description, /truncated: true/);
+  assert.match(tool.description, /narrow the query or lower limit/);
 });
 
-test('search_products reports truncated when the read budget is spent', () => {
-  const HITS = 2_000;
+// Each clone repeats the lamp's edges so a 100-product search spends the whole default budget.
+const CLONE_EDGE_COPIES = 50;
+
+/** A reader whose search has `hits` distinct products; every call is counted and each findNodes records its limit. */
+function fakeSearchReader(hits: number) {
   const lampNode = store.getNode(LAMP)!;
   const cloneId = (i: number) => `product:gtin:clone${i}`;
   const isClone = (id: string) => id.startsWith('product:gtin:clone');
-  const fake = {
-    ...store,
-    stats: () => store.stats(),
-    getNode: (id: string) => (isClone(id) ? { ...lampNode, id } : store.getNode(id)),
-    findNodes: (q: any) =>
-      q.type === 'Product' && q.text !== undefined
-        ? Array.from({ length: HITS }, (_, i) => ({ ...lampNode, id: cloneId(i) }))
-        : store.findNodes(q),
-    edgesFrom: (id: string, t?: any) => store.edgesFrom(isClone(id) ? LAMP : id, t),
-    edgesTo: (id: string, t?: any) => store.edgesTo(isClone(id) ? LAMP : id, t),
+  const seen = { calls: 0, limits: [] as number[] };
+  const count = <A extends unknown[], R>(f: (...a: A) => R) => (...a: A): R => {
+    seen.calls += 1;
+    return f(...a);
   };
-  const r = handleMessage(fake as any, {
-    jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_products', arguments: { query: 'lamp', limit: 100 } },
-  }) as any;
-  const body = JSON.parse(r.result.content[0].text);
+  const reader = {
+    stats: count(() => store.stats()),
+    getNode: count((id: string) => (isClone(id) ? { ...lampNode, id } : store.getNode(id))),
+    findNodes: count((q: any) => {
+      seen.limits.push(q.limit);
+      if (q.type !== 'Product' || q.text === undefined) return store.findNodes(q);
+      return Array.from({ length: Math.min(hits, q.limit) }, (_, i) => ({ ...lampNode, id: cloneId(i) }));
+    }),
+    edgesFrom: count((id: string, t?: any) =>
+      isClone(id) ? Array.from({ length: CLONE_EDGE_COPIES }, () => store.edgesFrom(LAMP, t)).flat() : store.edgesFrom(id, t)),
+    edgesTo: count((id: string, t?: any) => store.edgesTo(isClone(id) ? LAMP : id, t)),
+  };
+  return { reader, seen };
+}
+
+const searchCall = (reader: unknown, args: Record<string, unknown>) =>
+  handleMessage(reader as any, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_products', arguments: args } }) as any;
+
+test('search_products passes its limit to the reader query', () => {
+  const { reader, seen } = fakeSearchReader(50);
+  const body = JSON.parse(searchCall(reader, { query: 'lamp', limit: 7 }).result.content[0].text);
+  assert.deepEqual(seen.limits, [7]);
+  assert.ok(body.products.length <= 7);
+  assert.equal(body.products.length, 7);
+});
+
+test('search_products reports truncated when the read budget is spent', () => {
+  const { reader, seen } = fakeSearchReader(2_000);
+  const body = JSON.parse(searchCall(reader, { query: 'lamp', limit: 100 }).result.content[0].text);
   assert.equal(body.truncated, true);
-  assert.ok(body.products.length < HITS);
+  assert.equal(seen.calls, MAX_SEARCH_READS);
+  assert.ok(body.products.length < 100);
+});
+
+test('search_products text is exactly JSON.stringify({ products, truncated })', () => {
+  const text = call('search_products', { query: 'lamp' }).result.content[0].text;
+  const r = JSON.parse(text);
+  assert.equal(r.truncated, false);
+  assert.equal(text, JSON.stringify({ products: r.products, truncated: false }));
 });
 
 test('initialize reports 0.6.0', () => {
