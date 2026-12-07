@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS nodes (
@@ -6,7 +6,8 @@ CREATE TABLE IF NOT EXISTS nodes (
   type TEXT NOT NULL,
   props TEXT NOT NULL,
   first_seen TEXT NOT NULL,
-  last_seen TEXT NOT NULL
+  last_seen TEXT NOT NULL,
+  prop_times TEXT
 );
 CREATE TABLE IF NOT EXISTS edges (
   id TEXT PRIMARY KEY,
