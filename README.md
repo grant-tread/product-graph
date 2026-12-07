@@ -37,6 +37,23 @@ node src/cli.ts search lamp
 The live-capture tool is not chosen yet. The `application/json` input path is where its
 output will land.
 
+## Live capture (self-hosted Firecrawl)
+
+```
+node src/cli.ts capture-url <url> [--out <dir>]
+```
+
+Fetches the page through your own Firecrawl server (HTTP only, `rawHtml` format; our JSON-LD
+extractor does the parsing, no LLM or paid API) and writes the same graph files as `capture`.
+The Firecrawl stack must already be running; if it is not, the command exits 1 with
+"firecrawl unreachable". Firecrawl is AGPL-3.0; we only call it over HTTP.
+
+| Env var | Default | Meaning |
+| --- | --- | --- |
+| `FIRECRAWL_API_URL` | `http://127.0.0.1:3002` | http(s) base URL of the server |
+| `FIRECRAWL_API_KEY` | unset | sent as a Bearer token only when set (self-host needs none) |
+| `FIRECRAWL_TIMEOUT_MS` | `60000` | scrape timeout; the request aborts 5 s later |
+
 ## Risks and open questions
 
 1. Terms of service and legal: calling a site's private APIs, or scraping at all, can
