@@ -11,8 +11,6 @@
   ██║   ██║██╔══██╗██╔══██║██╔═══╝ ██╔══██║
   ╚██████╔╝██║  ██║██║  ██║██║     ██║  ██║
    ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝     ╚═╝  ╚═╝
-
-  many shops, one schema.org product graph. zero dependencies.
 ```
 
 # product-graph
