@@ -27,7 +27,10 @@ const toEdge = (r: EdgeRow): GraphEdge => ({
   id: r.id, type: r.type as EdgeType, from: r.from_id, to: r.to_id,
 });
 const escapeLike = (s: string): string => s.replace(/[\\%_]/g, (c) => `\\${c}`);
-/** JSON of an object with its top-level keys in ascending order, so equal maps give equal row text. */
+/**
+ * JSON of an object with one fixed top-level key order for a given key set, so equal maps give equal row text.
+ * Not strictly ascending: JavaScript always puts integer-like keys ("2", "10") first.
+ */
 const sortedJson = (o: Record<string, unknown>): string =>
   JSON.stringify(Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))));
 
@@ -116,19 +119,27 @@ function buildStore(db: DatabaseSync, readOnly: boolean): GraphStore {
   }
 
   if (!readOnly) {
-    const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
-    if (version > SCHEMA_VERSION) throw new Error('database schema is newer than this program');
-    if (version < SCHEMA_VERSION) {
-      db.exec('BEGIN');
+    const versionStmt = db.prepare('PRAGMA user_version');
+    const readVersion = (): number => {
+      const v = (versionStmt.get() as { user_version: number }).user_version;
+      if (v > SCHEMA_VERSION) throw new Error('database schema is newer than this program');
+      return v;
+    };
+    if (readVersion() < SCHEMA_VERSION) {
+      // IMMEDIATE takes the write lock up front; the re-read skips work another process finished meanwhile.
+      db.exec('BEGIN IMMEDIATE');
       try {
+        const version = readVersion();
         if (version < 1) {
           for (const row of db.prepare("SELECT props FROM nodes WHERE type = 'CaptureEvent'").iterate()) {
             writeLinks(JSON.parse((row as { props: string }).props));
           }
         }
-        const cols = db.prepare('PRAGMA table_info(nodes)').all() as { name: string }[];
-        if (!cols.some((c) => c.name === 'prop_times')) db.exec('ALTER TABLE nodes ADD COLUMN prop_times TEXT');
-        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+        if (version < SCHEMA_VERSION) {
+          const cols = db.prepare('PRAGMA table_info(nodes)').all() as { name: string }[];
+          if (!cols.some((c) => c.name === 'prop_times')) db.exec('ALTER TABLE nodes ADD COLUMN prop_times TEXT');
+          db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+        }
         db.exec('COMMIT');
       } catch (err) {
         db.exec('ROLLBACK');

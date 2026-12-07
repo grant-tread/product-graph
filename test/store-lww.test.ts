@@ -5,9 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { openStore } from '../src/store/sqlite.ts';
-import type { LocalGraph } from '../src/types.ts';
+import { buildLocalGraph } from '../src/graph/build.ts';
+import type { LocalGraph, ProductRecord } from '../src/types.ts';
 
 const P = 'product:gtin:04006381333931';
+const T0 = '2026-10-01T10:00:00.000Z';
 const T1 = '2026-11-01T10:00:00.000Z';
 const T2 = '2026-11-08T10:00:00.000Z';
 const T3 = '2026-11-15T10:00:00.000Z';
@@ -147,4 +149,77 @@ test('user_version 3 refuses a read-write open', () => {
   raw.exec('PRAGMA user_version = 3');
   raw.close();
   assert.throws(() => openStore(file), /database schema is newer than this program/);
+});
+
+test('merge on a read-only store throws', () => {
+  const file = tmp();
+  openStore(file).close();
+  const ro = openStore(file, { readOnly: true });
+  try {
+    assert.throws(() => ro.merge(product(T1, { name: 'x' })), /readonly database/);
+  } finally {
+    ro.close();
+  }
+});
+
+test('a "__proto__" prop key is kept as data in props and prop_times', () => {
+  const file = tmp();
+  const st = openStore(file);
+  const at = (t: string, json: string): LocalGraph =>
+    ({ ...product(t, {}), nodes: [{ id: P, type: 'Product', props: JSON.parse(json) }] });
+  st.merge(at(T1, '{"__proto__":"zz","name":"a"}'));
+  st.merge(at(T2, '{"__proto__":"yy","name":"b"}'));
+  st.merge(at(T0, '{"__proto__":"aa","name":"c"}'));
+  const node = st.getNode(P);
+  st.close();
+  const r = nodeRow(file);
+  const props = JSON.parse(r.props);
+  const times = JSON.parse(r.prop_times!);
+  assert.ok(Object.hasOwn(props, '__proto__'));
+  assert.equal(props.__proto__, 'yy');
+  assert.equal(props.name, 'b');
+  assert.ok(Object.hasOwn(times, '__proto__'));
+  assert.equal(times.__proto__, T2);
+  assert.equal(Object.getPrototypeOf(props), Object.prototype);
+  assert.equal(Object.getPrototypeOf(node!.props), Object.prototype);
+});
+
+test('a version 1 database is migrated without backfilling links', () => {
+  const file = tmp();
+  const record: ProductRecord = {
+    name: 'Lamp', description: null, sku: 'AUR-1', gtin: '04006381333931', mpn: 'ATL-100', brand: 'Lumina',
+    category: [], images: [], offers: [],
+    source: { url: 'https://shop.example.com/p/lamp', capturedAt: T1, extractor: 'jsonld' },
+  };
+  const cap = buildLocalGraph(record).nodes.find((n) => n.type === 'CaptureEvent')!;
+  // The same record does yield links in a fresh store, so an empty table below means no backfill ran.
+  const probe = openStore(':memory:');
+  probe.merge(buildLocalGraph(record));
+  assert.ok(probe.linksTo!(P, 10).length > 0);
+  probe.close();
+
+  const raw = new DatabaseSync(file);
+  raw.exec(V1_SQL);
+  raw.prepare('INSERT INTO nodes VALUES (?, ?, ?, ?, ?)').run(cap.id, cap.type, JSON.stringify(cap.props), T1, T1);
+  raw.close();
+
+  openStore(file).close();
+  assert.deepEqual(rows(file, 'PRAGMA user_version'), [{ user_version: 2 }]);
+  assert.deepEqual(rows(file, 'SELECT * FROM product_links'), []);
+});
+
+test('a key missing from a non-NULL prop_times counts as written at last_seen', () => {
+  const file = tmp();
+  openStore(file).close();
+  const raw = new DatabaseSync(file);
+  raw.prepare('INSERT INTO nodes (id, type, props, first_seen, last_seen, prop_times) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(P, 'Product', JSON.stringify({ a: '1', b: 'old' }), T1, T3, JSON.stringify({ a: T1 }));
+  raw.close();
+
+  const st = openStore(file);
+  st.merge(product(T2, { b: 'new' }));
+  st.close();
+  const r = nodeRow(file);
+  assert.deepEqual(JSON.parse(r.props), { a: '1', b: 'old' });
+  assert.deepEqual(JSON.parse(r.prop_times!), { a: T1, b: T3 });
 });
