@@ -162,3 +162,67 @@ test('100 hits resolving to one canonical with 200 members read one group', () =
   assert.equal(out[0].alternateIds!.length, 200);
   assert.equal(r.calls.linksTo, 1);
 });
+
+const A = 'product:mpn:acme:a';
+const B = 'product:mpn:acme:b';
+const brandNodes = [node('brand:b1', 'Brand', { name: 'B1' }), node('brand:b2', 'Brand', { name: 'B2' })];
+
+test('sku, gtin and url come from the canonical node only', () => {
+  const r = reader(
+    [node(G, 'Product', { name: 'G' }),
+      node(M, 'Product', { name: 'M', sku: 'MS', gtin: '9', url: 'https://a.test/m' })],
+    [], [[M, G]],
+  );
+  const p = getProduct(r, G)!;
+  for (const key of ['sku', 'gtin', 'url']) assert.equal(key in p, false, key);
+});
+
+test('description and brand: canonical wins, else the first member in group order', () => {
+  const nodes = [
+    node(G, 'Product', { name: 'G', description: 'canon' }),
+    node(A, 'Product', { name: 'A', description: 'da' }),
+    node(B, 'Product', { name: 'B', description: 'db' }),
+    ...brandNodes,
+  ];
+  const edges = [edge(A, 'brand', 'brand:b1'), edge(B, 'brand', 'brand:b2')];
+  const p = getProduct(reader(nodes, edges, [[A, G], [B, G]]), G)!;
+  assert.equal(p.description, 'canon');
+  assert.deepEqual(p.brand, { '@type': 'Brand', name: 'B1' });
+
+  const noDesc = [node(G, 'Product', { name: 'G' }), ...nodes.slice(1)];
+  assert.equal(getProduct(reader(noDesc, edges, [[A, G], [B, G]]), G)!.description, 'da');
+});
+
+test('brand uses the first edge by edge id', () => {
+  const r = reader(
+    [node(G, 'Product', { name: 'G' }), ...brandNodes],
+    [edge(G, 'brand', 'brand:b2'), edge(G, 'brand', 'brand:b1')], [],
+  );
+  assert.deepEqual(getProduct(r, G)!.brand, { '@type': 'Brand', name: 'B1' });
+});
+
+test('a group member that is not a Product node contributes nothing', () => {
+  const r = reader(
+    [node(G, 'Product', { name: 'G' }),
+      node(M, 'Organization', { name: 'Org', description: 'nope' }, '2020-01-01T00:00:00.000Z', '2030-01-01T00:00:00.000Z'),
+      ...brandNodes, offer('offer:x', '1', '2026-11-02T00:00:00.000Z')],
+    [edge(M, 'brand', 'brand:b1'), edge(M, 'offers', 'offer:x')], [[M, G]],
+  );
+  const p = getProduct(r, G)!;
+  assert.equal('description' in p, false);
+  assert.equal('brand' in p, false);
+  assert.deepEqual(p.offers, []);
+  assert.equal(p.firstSeen, T0);
+  assert.equal(p.lastSeen, T0);
+  assert.deepEqual(priceHistory(r, G), []);
+});
+
+test('a canonical id that is not a node means not found everywhere', () => {
+  const r = reader(
+    [node(M, 'Product', { name: 'Mpn only' }), offer('offer:x', '1', T0)],
+    [edge(M, 'offers', 'offer:x')], [[M, G]],
+  );
+  assert.equal(getProduct(r, M), null);
+  assert.deepEqual(priceHistory(r, M), []);
+  assert.deepEqual(searchProducts(r, 'mpn'), []);
+});
