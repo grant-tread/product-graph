@@ -58,7 +58,7 @@ database read-only, so nothing a client sends can change it, and it never create
 | Tool | Arguments | Returns |
 |---|---|---|
 | `get_product` | `productId` | schema.org Product with the latest offer per seller; error if unknown |
-| `search_products` | `query`, `limit?` (1-100, default 20) | array of schema.org Products |
+| `search_products` | `query`, `limit?` (1-100, default 20) | `{products, truncated}`: `products` is an array of schema.org Products; `truncated: true` means the search stopped at its budget of 20 000 reader calls per request (the product being built is dropped), so narrow the query or lower `limit` |
 | `price_history` | `productId` | oldest-first array of price observations; error if unknown |
 | `compare_offers` | `productId` | latest offer per shop, cheapest first inside each currency (currencies are never converted); `capturedAt` shows how old each price is; error if unknown |
 
@@ -79,12 +79,27 @@ Nothing is re-keyed: links are stored in a table and resolved at read time.
 4. Any known id (old mpn or sku id included) returns the merged product; `@id` is the canonical id and the others are in `alternateIds`.
 5. Result is independent of merge order; junk MPNs (`N/A`, under 3 characters, ...) never link.
 
+Product ids, first match wins: `product:gtin:<gtin>`; `product:mpn:<brand>:<mpn>` when brand and MPN are set and the MPN is not junk; `product:sku:<host>:<sku>`; else `product:url:<hash>`.
+So two listings with brand "Acme" and MPN "N/A" are two products. Older `product:mpn:<brand>:<junk>` ids keep resolving; no new capture writes them.
+
 Known limit: a weaker key never pulls a stronger one, so a shop that showed brand+MPN+SKU
 once and GTIN+SKU later can end up as two products.
 
 An existing database is upgraded by running any read-write command once, e.g.
-`node src/cli.ts search ""`. Read-only servers (`mcp`, `mcp-http`) do not migrate.
+`node src/cli.ts search ""`. Read-only servers (`mcp`, `mcp-http`) do not migrate: on a
+database without identity links (schema version 0) they print
+`warning: <cmd>: database has no identity links (schema version 0); products from different shops are not merged. Upgrade once with: node src/cli.ts search "" --db <path>`
+(`<cmd>` is `mcp` or `mcp-http`) and serve anyway; on a database newer than the program they exit 1 with
+`database schema is newer than this program`.
 `test/e2e-identity.test.ts` runs this with three shop fixtures.
+
+## Merge
+
+Merging a node that already exists is per key, last writer wins: each prop key keeps the
+value with the greatest `(capturedAt, JSON text of the value)`, so every merge order gives the same row.
+Capture times are stored per key in `nodes.prop_times`, which is why the schema version is 2: an older
+program must not write such a database. Approximation: a row written before this change treats
+all its keys as written at its `last_seen`. Offers and capture events are append-only.
 
 ## MCP over HTTP
 
@@ -95,6 +110,11 @@ node src/cli.ts mcp-http [--db <path>] [--host <ip>] [--port <n>]
 Same tools as `mcp`, over Streamable HTTP at `/mcp`: stateless, POST only, JSON responses,
 no SSE, no session id. The database is opened read-only.
 
+This is a legacy-era server (MCP 2025-11-25 and earlier). The 2026-07-28 revision (no `initialize`, version in
+per-request `_meta`, `server/discover`) is not implemented. A client that speaks both falls back to
+`initialize` when a modern request gets a 400 whose body is not a recognised modern error; ours is 400 with
+code -32000, so the fallback works. An unsupported `MCP-Protocol-Version` stays 400 `unsupported protocol version`.
+
 | Env var | Default | Meaning |
 | --- | --- | --- |
 | `PRODUCT_GRAPH_HTTP_TOKEN` | unset | bearer token, 32 to 512 printable ASCII chars (`openssl rand -base64 32`); required for a non-loopback host |
@@ -102,20 +122,41 @@ no SSE, no session id. The database is opened read-only.
 | `PRODUCT_GRAPH_HTTP_PORT` | `3920` | port (`--port` wins; 0 picks one) |
 | `PRODUCT_GRAPH_HTTP_ORIGINS` | unset | comma-separated extra allowed Origins |
 
-The token comes from the environment only, never a flag. Status codes, first failing rule wins:
+The token comes from the environment only, never a flag. Status codes, in the order the server checks them (first failing rule wins; the 429 `too many requests` is decided after the body is read):
 
 | Status | When |
 | --- | --- |
-| 403 | on a loopback bind, `Host` is not exactly `localhost`, `127.0.0.1` or `[::1]` with a port equal to `--port` (any port when `--port 0`), or is missing or duplicated (`host not allowed`); `Origin` not allowed |
+| 429 | `too many failed authentication attempts`: the address is in its 60 s block after 10 wrong tokens (closes the connection; `Retry-After`) |
+| 431 | 64 or more raw header lines (`too many headers`); Node drops lines past its limit of 64, so exactly 64 legitimate headers also get 431 (closes the connection) |
+| 403 | on a loopback bind, `Host` is not exactly `localhost`, `127.0.0.1`, `[::1]` or the bound host itself when it is an IP literal (`--host` or `PRODUCT_GRAPH_HTTP_HOST`), with a port equal to `--port` (any port when `--port 0`), or is missing or duplicated (`host not allowed`); `Origin` not allowed |
 | 401 | token set and `Authorization: Bearer` missing or wrong (`WWW-Authenticate` sent) |
 | 404 | path is not exactly `/mcp` |
 | 405 | method is not POST (`Allow: POST`) |
 | 415 | content type is not `application/json` |
 | 406 | `Accept` excludes `application/json` |
-| 400 | unsupported `MCP-Protocol-Version`, bad `Content-Length`, duplicate `Origin`, `Authorization`, `Content-Type` or `Accept` headers, bad JSON, batch array |
-| 413 | body over 1 MB |
+| 400 | unsupported `MCP-Protocol-Version`, bad `Content-Length`, duplicate `Origin`, `Authorization`, `Content-Type`, `MCP-Protocol-Version` or `Content-Length` headers (repeated `Accept` lines are joined) |
+| 413 | body over 1 MB (closes the connection) |
+| 429 | `too many requests`: more than 300 requests in 60 s from the address that passed the checks above and whose body was fully received (`Retry-After`; the connection stays open) |
+| 400 | bad JSON, batch array |
 | 202 | notification or client response (no body) |
 | 500 | handler threw |
+
+401, 403, 413, 431 and the failed-authentication 429 close the connection (after a 2 s linger to drain input). Error bodies are `{"jsonrpc":"2.0","error":{"code":...,"message":...}}` with no `id`.
+
+| Limit | Number | Result |
+|---|---|---|
+| Open sockets, total | 64 | extra connections dropped by Node, no response |
+| Open sockets per address | 16 (lingering ones count) | the extra socket is destroyed on connect, no response |
+| Request headers | 10 s | 408, closed |
+| Whole request | 15 s | closed |
+| Keep-alive / idle | 5 s / 30 s | closed |
+| Body | 1 000 000 bytes | 413 `payload too large`, closed |
+| Handled requests | 300 per 60 s per address (passed the checks, body fully received) | 429 `too many requests`, `Retry-After`, connection stays open |
+| Wrong tokens | 10 per 60 s per address, then a 60 s block | 429 `too many failed authentication attempts`, `Retry-After`, closed; the token is not checked during the block |
+| Tracked addresses | 10 000 | oldest evicted |
+
+Only a request that carried an `Authorization` header and got 401 counts as a wrong token; 401 without the header, 403, 404, 405, 406, 415 and policy 400s count toward nothing.
+IPv6 peers are keyed by their /64 and IPv4-mapped addresses by their IPv4. Limits are keyed by the TCP peer, so behind a reverse proxy all clients share one key.
 
 Behind a port-forward or a proxy that rewrites `Host` (for example to a public name or a different port), requests get 403 `host not allowed`; make the proxy pass a loopback `Host` with the server's port.
 
@@ -123,8 +164,7 @@ Behind a port-forward or a proxy that rewrites `Host` (for example to a public n
 claude mcp add --transport http product-graph http://127.0.0.1:3920/mcp --header "Authorization: Bearer $PRODUCT_GRAPH_HTTP_TOKEN"
 ```
 
-Limits: no TLS (put a reverse proxy in front for anything off loopback); no rate limiting;
-any client can fill the 64 connection slots before auth; a static bearer token will not
+Limits: no TLS (put a reverse proxy in front for anything off loopback); a static bearer token will not
 satisfy hosted connectors that expect OAuth; do not expose a token-less loopback server
 through a tunnel.
 
