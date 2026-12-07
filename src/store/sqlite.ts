@@ -29,6 +29,16 @@ const escapeLike = (s: string): string => s.replace(/[\\%_]/g, (c) => `\\${c}`);
 export function openStore(path: string, opts?: { readonly readOnly?: boolean }): GraphStore {
   const readOnly = opts?.readOnly === true;
   const db = readOnly ? new DatabaseSync(path, { readOnly: true }) : new DatabaseSync(path);
+  try {
+    return buildStore(db, readOnly);
+  } catch (err) {
+    db.close();
+    throw err;
+  }
+}
+
+function buildStore(db: DatabaseSync, readOnly: boolean): GraphStore {
+  if (!readOnly) db.exec('PRAGMA busy_timeout = 5000');
   if (!readOnly) db.exec(SCHEMA_SQL);
   const hasLinks = readOnly
     ? db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'product_links'").get() !== undefined

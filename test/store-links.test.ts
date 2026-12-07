@@ -29,6 +29,7 @@ const rows = (file: string, sql: string): unknown[] => {
 };
 const linkRows = (file: string) => rows(file, 'SELECT * FROM product_links ORDER BY alias_id, target_id');
 const dump = (file: string) => [rows(file, 'SELECT * FROM nodes ORDER BY id'), rows(file, 'SELECT * FROM edges ORDER BY id')];
+const raw2 = (file: string) => { const d = new DatabaseSync(file); d.exec('PRAGMA user_version = 2'); d.close(); };
 const withCaptureProps = (g: LocalGraph, f: (p: Record<string, unknown>) => Record<string, unknown>): LocalGraph =>
   ({ ...g, nodes: g.nodes.map((n) => (n.type === 'CaptureEvent' ? { ...n, props: f(n.props) as typeof n.props } : n)) });
 
@@ -67,12 +68,19 @@ test('missing or invalid record writes no links and does not fail', () => {
 });
 
 test('a rolled-back merge writes no links', () => {
-  const st = openStore(tmp());
-  st.merge({ version: 1, capturedAt: T1, sourceUrl: 'https://a.example.com/', nodes: [{ id: 'brand:x', type: 'Brand', props: { name: 'x' } }], edges: [] });
-  const g = buildLocalGraph(rec(full));
-  const bad: LocalGraph = { ...g, nodes: [...g.nodes, { id: 'brand:x', type: 'Product', props: { name: 'x' } }] };
-  assert.throws(() => st.merge(bad), ValidationError);
+  const file = tmp();
+  const s0 = openStore(file);
+  s0.merge({ version: 1, capturedAt: T1, sourceUrl: 'https://a.example.com/', nodes: [{ id: 'brand:lumina', type: 'Brand', props: { name: 'Lumina' } }], edges: [] });
+  s0.close();
+  const raw = new DatabaseSync(file);
+  raw.prepare('UPDATE nodes SET type = ? WHERE id = ?').run('Organization', 'brand:lumina');
+  raw.close();
+  const st = openStore(file);
+  // lamp graph orders the CaptureEvent before the brand node, so links are written, then the type conflict rolls back
+  assert.throws(() => st.merge(buildLocalGraph(rec(full))), ValidationError);
   assert.deepEqual(st.linksTo!(G, 10), []);
+  assert.deepEqual(st.linksFrom!(M, 10), []);
+  assert.deepEqual(st.linksFrom!(S, 10), []);
   st.close();
 });
 
@@ -121,6 +129,10 @@ test('newer schema version refuses read-write open', () => {
   raw.exec('PRAGMA user_version = 2');
   raw.close();
   assert.throws(() => openStore(file), /database schema is newer than this program/);
+  raw2(file);
+  assert.throws(() => openStore(file), /database schema is newer/); // handle was closed, file still usable
+  fs.rmSync(path.dirname(file), { recursive: true, force: true });
+  assert.equal(fs.existsSync(file), false);
 });
 
 test('5000 CaptureEvents merge in linear time', () => {
