@@ -107,7 +107,7 @@ test('a missing db exits 1 and creates nothing', () => {
 test('a bad port exits 1 with a config error', () => {
   const r = spawnSync('node', [CLI, 'mcp-http', '--db', buildDb(), '--port', '70000'], { encoding: 'utf8', timeout: 20000 });
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /^error: mcp-http: PRODUCT_GRAPH_HTTP_PORT/m);
+  assert.match(r.stderr, /^error: mcp-http: --port/m);
   assert.doesNotMatch(r.stderr, /listening/);
 });
 
