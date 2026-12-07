@@ -1,12 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect, type Socket } from 'node:net';
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import { SCHEMA_VERSION } from '../src/store/schema.ts';
+import { schemaVersionOf } from '../src/store/version.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const CLI = join(ROOT, 'src/cli.ts');
@@ -141,4 +142,43 @@ test('SIGINT with an idle keep-alive socket exits 0 within 3 s', async (t) => {
   s.child.kill('SIGINT');
   assert.equal(await within3s(s.exited), 0);
   await gone;
+});
+
+function emptyDb(version: number): string {
+  const db = join(mkdtempSync(join(tmpdir(), 'pg-serve-')), 'e.db');
+  const raw = new DatabaseSync(db);
+  raw.exec(`PRAGMA user_version = ${version}`);
+  raw.close();
+  return db;
+}
+
+test('the schema check runs before the store opens (empty file, newer version)', () => {
+  const db = emptyDb(SCHEMA_VERSION + 1);
+  const a = runMcp(db);
+  assert.equal(a.status, 1);
+  assert.ok(a.stderr.includes(errorFor('mcp')), a.stderr);
+  const b = spawnSync('node', [CLI, 'mcp-http', '--db', db, '--port', '0'], { encoding: 'utf8', timeout: 10000, env: ENV });
+  assert.equal(b.status, 1);
+  assert.ok(b.stderr.includes(errorFor('mcp-http')), b.stderr);
+});
+
+test('a db at user_version 1 is silent for both commands', async (t) => {
+  const db = buildDb(1);
+  const r = runMcp(db);
+  assert.equal(r.status, 0);
+  assert.doesNotMatch(r.stderr, /identity links|newer than/);
+  const s = await startHttp(t, db);
+  assert.doesNotMatch(s.stderr(), /identity links|newer than/);
+  s.child.kill('SIGINT');
+  await s.exited;
+});
+
+test('schemaVersionOf throws on a missing file without creating it, and on a non-SQLite file', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pg-serve-'));
+  const missing = join(dir, 'nope.db');
+  assert.throws(() => schemaVersionOf(missing));
+  assert.equal(existsSync(missing), false);
+  const junk = join(dir, 'junk.db');
+  writeFileSync(junk, 'not a database');
+  assert.throws(() => schemaVersionOf(junk));
 });
