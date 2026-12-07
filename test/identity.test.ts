@@ -56,11 +56,14 @@ test('gtin and other kinds resolve to themselves even when rows claim otherwise'
   assert.equal(r.calls.from, 0);
 });
 
-test('mpn: one gtin target, two, nine', () => {
+test('mpn: one gtin target, two, more than MAX_TARGETS', () => {
   assert.equal(canonicalId(fake([[m(1), g(1)]]), m(1)), g(1));
   assert.equal(canonicalId(fake([[m(1), g(1)], [m(1), g(2)]]), m(1)), m(1));
-  const nine = Array.from({ length: MAX_TARGETS + 1 }, (_, i): Pair => [m(1), g(i)]);
-  assert.equal(canonicalId(fake(nine), m(1)), m(1));
+  // one gtin plus sku rows: only the target count decides (sku targets are otherwise ignored)
+  const withSkus = (n: number): Pair[] =>
+    [[m(1), g(1)], ...Array.from({ length: n }, (_, i): Pair => [m(1), `product:sku:h:${i}`])];
+  assert.equal(canonicalId(fake(withSkus(MAX_TARGETS)), m(1)), m(1), '9 targets is ambiguous');
+  assert.equal(canonicalId(fake(withSkus(MAX_TARGETS - 1)), m(1)), g(1), 'exactly 8 targets still resolves');
   // non-gtin targets are ignored
   assert.equal(canonicalId(fake([[m(1), g(1)], [m(1), s(9)], [m(1), m(2)]]), m(1)), g(1));
 });
@@ -127,6 +130,8 @@ test('level-2 members, de-duplication, and ambiguous aliases', () => {
   const r = fake([[m(1), g(1)], [s(1), g(1)], [s(1), m(1)], [m(2), g(1)], [m(2), g(2)], [s(2), m(2)]]);
   const grp = productGroup(r, g(1));
   assert.deepEqual(grp, { canonical: g(1), members: [g(1), m(1), s(1)], truncated: false });
+  // canonicalId(m1)=1, (m2)=1, (s1)=2; s1 seen again under m1 is not re-resolved
+  assert.equal(r.calls.from, 4);
   assert.deepEqual(r.calls.toLimits, [MAX_GROUP_SCAN + 1, MAX_GROUP_SCAN - 3 + 1], 'm2 scanned at level 1 only');
   // ambiguous mpn: its own group is itself plus its sku
   assert.deepEqual(productGroup(r, m(2)), { canonical: m(2), members: [m(2), s(2)], truncated: false });
