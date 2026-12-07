@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { ProductRecord } from '../types.ts';
+import type { ProductLink, ProductRecord } from '../types.ts';
 
 export function slug(text: string): string {
   const s = text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
@@ -28,4 +28,21 @@ export function productId(record: ProductRecord): string {
   if (record.brand && record.mpn) return `product:mpn:${slug(record.brand)}:${slug(record.mpn)}`;
   if (record.sku) return `product:sku:${new URL(canonical).hostname}:${slug(record.sku)}`;
   return `product:url:${hash16(canonical)}`;
+}
+
+const JUNK_MPNS = new Set(['n-a', 'na', 'none', 'null', 'unknown', 'tbd', 'tba', 'not-applicable', 'does-not-apply', '0', '000']);
+
+export function isJunkMpn(mpn: string): boolean {
+  if (!/[\p{L}\p{N}]/u.test(mpn)) return true; // slug() would fall back to a hash and pass the length rule
+  const s = slug(mpn);
+  return s.length < 3 || JUNK_MPNS.has(s);
+}
+
+/** Links from each weaker key to the record's primary id (rank gtin > brand+mpn > sku). */
+export function identityLinks(record: ProductRecord): readonly ProductLink[] {
+  const target = productId(record);
+  const m = record.brand && record.mpn && !isJunkMpn(record.mpn) ? `product:mpn:${slug(record.brand)}:${slug(record.mpn)}` : null;
+  if (!record.gtin && record.brand && record.mpn && m === null) return []; // primary is the junk m id
+  const s = record.sku ? `product:sku:${new URL(canonicalUrl(record.source.url)).hostname}:${slug(record.sku)}` : null;
+  return [m, s].flatMap((alias) => (alias !== null && alias !== target ? [{ alias, target }] : []));
 }

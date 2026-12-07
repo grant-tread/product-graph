@@ -95,6 +95,8 @@ export interface GraphReader {
   edgesFrom(id: string, type?: EdgeType): readonly GraphEdge[];    // order: id asc
   edgesTo(id: string, type?: EdgeType): readonly GraphEdge[];      // order: id asc
   stats(): { readonly nodes: number; readonly edges: number };
+  readonly linksFrom?: (aliasId: string, limit: number) => readonly string[]; // target ids, asc, at most limit
+  readonly linksTo?: (targetId: string, limit: number) => readonly string[];  // alias ids, asc, at most limit
 }
 
 export interface GraphStore extends GraphReader {
@@ -128,8 +130,34 @@ export interface SchemaOrgProduct {
   readonly category?: string;     // "Lighting > Table Lamps"
   readonly image?: readonly string[];
   readonly offers: readonly SchemaOrgOffer[]; // latest observation per seller
+  readonly alternateIds?: readonly string[]; // group members other than '@id', id asc
   readonly firstSeen: string;     // extension key
   readonly lastSeen: string;      // extension key
+}
+
+export interface ProductLink { readonly alias: string; readonly target: string } // both are product ids
+
+export interface ProductGroup {
+  readonly canonical: string;          // id every member resolves to
+  readonly members: readonly string[]; // canonical first, then the others id asc; ids, not necessarily nodes
+  readonly truncated: boolean;         // scan budget ran out; members may be incomplete
+}
+
+export interface ComparedOffer {
+  readonly offerId: string;
+  readonly seller: string | null;
+  readonly price: string;
+  readonly priceCurrency: string;
+  readonly availability: string | null; // local name, e.g. "InStock"
+  readonly url: string | null;
+  readonly capturedAt: string;          // the offer's observedAt
+}
+export interface OfferComparison {
+  readonly productId: string;                 // canonical id
+  readonly name: string;
+  readonly alternateIds: readonly string[];   // [] when none
+  readonly truncated: boolean;                // group truncated, or a currency list was cut
+  readonly currencies: readonly { readonly priceCurrency: string; readonly offers: readonly ComparedOffer[] }[];
 }
 
 export interface PriceObservation {
