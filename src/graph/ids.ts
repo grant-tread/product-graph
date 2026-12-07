@@ -33,6 +33,7 @@ export function productId(record: ProductRecord): string {
 const JUNK_MPNS = new Set(['n-a', 'na', 'none', 'null', 'unknown', 'tbd', 'tba', 'not-applicable', 'does-not-apply', '0', '000']);
 
 export function isJunkMpn(mpn: string): boolean {
+  if (!/[\p{L}\p{N}]/u.test(mpn)) return true; // slug() would fall back to a hash and pass the length rule
   const s = slug(mpn);
   return s.length < 3 || JUNK_MPNS.has(s);
 }

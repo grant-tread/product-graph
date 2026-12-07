@@ -59,6 +59,21 @@ test('isJunkMpn', () => {
   for (const ok of ['abc', 'A1B', 'ATL-100', '001']) assert.equal(isJunkMpn(ok), false, ok);
 });
 
+test('punctuation-only mpn is junk', () => {
+  for (const j of ['---', '?', '–']) assert.equal(isJunkMpn(j), true, j);
+  const r = rec({ gtin: G, sku: 'AUR-1', brand: 'Lumina', mpn: '---' });
+  assert.deepEqual(identityLinks(r), [{ alias: s, target: g }]);
+  assert.equal(productId(r), g);
+  assert.match(productId(rec({ brand: 'Lumina', mpn: '---' })), /^product:mpn:lumina:h[0-9a-f]{16}$/);
+});
+
+test('brand slugging to a hash still keys m the same as productId', () => {
+  const r = rec({ gtin: G, brand: '!!!', mpn: 'ATL-100' });
+  const mKey = productId(rec({ brand: '!!!', mpn: 'ATL-100' }));
+  assert.match(mKey, /^product:mpn:h[0-9a-f]{16}:atl-100$/);
+  assert.deepEqual(identityLinks(r), [{ alias: mKey, target: g }]);
+});
+
 test('junk mpn behaves as if there were no m key', () => {
   const junk = { brand: 'Lumina', mpn: 'N/A' };
   assert.deepEqual(identityLinks(rec({ gtin: G, sku: 'AUR-1', ...junk })), [{ alias: s, target: g }]);
