@@ -5,6 +5,9 @@ import { captureToGraphs } from './pipeline.ts';
 import { captureLive, firecrawlConfigFromEnv } from './capture/firecrawl.ts';
 import { saveLocalGraph, loadLocalGraph } from './graph/file.ts';
 import { serveStdio } from './mcp/server.ts';
+import { ConfigError, httpConfig, isLoopbackHost, type HttpConfig } from './mcp/http-policy.ts';
+import { createMcpHttpServer } from './mcp/http.ts';
+import type { Server } from 'node:http';
 import { openStore } from './store/sqlite.ts';
 import { getProduct, searchProducts, priceHistory } from './query.ts';
 import type { CaptureInput } from './types.ts';
@@ -18,7 +21,8 @@ const USAGE = `usage:
   get <productId> [--db <path>]
   search <text> [--db <path>]
   history <productId> [--db <path>]
-  mcp [--db <path>]`;
+  mcp [--db <path>]
+  mcp-http [--db <path>] [--host <ip>] [--port <n>]   (token: PRODUCT_GRAPH_HTTP_TOKEN)`;
 const MCP_DONE = Symbol('mcp-done'); // run() result meaning "stdout already used by the server"
 
 const CONTENT_TYPES: Record<string, CaptureInput['contentType']> = {
@@ -30,6 +34,48 @@ function openDb(path: string | undefined) {
   const p = path ?? process.env.PRODUCT_GRAPH_DB ?? 'data/products.db';
   mkdirSync(dirname(p), { recursive: true });
   return openStore(p);
+}
+
+function listen(server: Server, cfg: HttpConfig): Promise<number> {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(cfg.port, cfg.host, () => {
+      server.off('error', reject);
+      resolve((server.address() as { port: number }).port);
+    });
+  });
+}
+
+async function serveHttp(path: string, host: string | undefined, port: string | undefined): Promise<symbol> {
+  let cfg: HttpConfig;
+  try {
+    cfg = httpConfig({ host, port }, process.env);
+  } catch (e) {
+    if (e instanceof ConfigError) throw new Error(`mcp-http: ${e.message}`);
+    throw e;
+  }
+  if (!existsSync(path)) throw new Error(`mcp-http: database not found: ${path}`);
+  const store = openStore(path, { readOnly: true });
+  const server = createMcpHttpServer(store, cfg);
+  let actual: number;
+  try {
+    actual = await listen(server, cfg);
+  } catch (e) {
+    store.close();
+    throw new Error(`mcp-http: ${(e as Error).message}`);
+  }
+  const shown = cfg.host.includes(':') ? `[${cfg.host}]` : cfg.host;
+  if (cfg.token === null) console.error('warning: no token set; any local process can read the graph');
+  if (!isLoopbackHost(cfg.host)) console.error('warning: plain HTTP on a non-loopback address; put TLS in front');
+  console.error(`product-graph mcp-http listening on http://${shown}:${actual}/mcp (auth: ${cfg.token === null ? 'none' : 'bearer'})`);
+  return new Promise((resolve) => {
+    const stop = (): void => {
+      server.close(() => { store.close(); resolve(MCP_DONE); });
+      server.closeAllConnections();
+    };
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+  });
 }
 
 function writeGraphs(input: CaptureInput, out: string): string[] {
@@ -62,6 +108,8 @@ export function run(argv: readonly string[]): unknown {
         at: { type: 'string' },
         out: { type: 'string' },
         db: { type: 'string' },
+        host: { type: 'string' },
+        port: { type: 'string' },
       },
     });
   } catch (e) {
@@ -84,6 +132,10 @@ export function run(argv: readonly string[]): unknown {
     if (!existsSync(path)) throw new Error(`mcp: database not found: ${path}`);
     const store = openStore(path, { readOnly: true });
     return serveStdio(store, process.stdin, process.stdout).finally(() => store.close()).then(() => MCP_DONE);
+  }
+  if (cmd === 'mcp-http') {
+    if (args.length !== 0) throw new UsageError('mcp-http: takes no arguments');
+    return serveHttp(values.db ?? process.env.PRODUCT_GRAPH_DB ?? 'data/products.db', values.host, values.port);
   }
   if (cmd === 'merge' || cmd === 'get' || cmd === 'search' || cmd === 'history') {
     if (cmd === 'merge' ? args.length < 1 : args.length !== 1) {
