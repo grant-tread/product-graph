@@ -36,7 +36,10 @@ const bare = (over: Partial<ProductRecord>): ProductRecord => ({
 const ids = (g: ReturnType<typeof buildLocalGraph>, type: string) => g.nodes.filter((n) => n.type === type).map((n) => n.id);
 
 test('id helpers', () => {
-  assert.equal(slug('  Nordsit & Co. Ünï '), 'nordsit-co-u-ni'); // spec: NFKD marks are non-[a-z0-9], so they become '-'
+  assert.equal(slug('  Nordsit & Co. Ünï '), 'nordsit-co-ünï');
+  assert.equal(slug('Ü'), 'ü');
+  assert.match(slug('!!!'), /^h[0-9a-f]{16}$/);
+  assert.equal(slug('Café Lamp'), slug('CAFÉ  lamp'));
   assert.equal(hash16('a'), 'ca978112ca1bbdca');
   assert.equal(canonicalUrl('https://Shop.Example.com/p/x/?utm_source=a&id=1&ref=z#f'), 'https://shop.example.com/p/x?id=1');
   assert.equal(canonicalUrl('https://shop.example.com/'), 'https://shop.example.com/');
@@ -76,6 +79,13 @@ test('chair record', () => {
 test('identifier fallbacks', () => {
   assert.deepEqual(ids(buildLocalGraph(bare({ sku: 'AB 1' })), 'Product'), ['product:sku:shop.example.com:ab-1']);
   assert.deepEqual(ids(buildLocalGraph(bare({})), 'Product'), [`product:url:${hash16('https://shop.example.com/x/thing')}`]);
+});
+
+test('non-ASCII brands with the same mpn do not collide', () => {
+  const a = buildLocalGraph(bare({ brand: 'ソニー', mpn: 'A1' }));
+  const b = buildLocalGraph(bare({ brand: 'キヤノン', mpn: 'A1' }));
+  assert.notDeepEqual(ids(a, 'Product'), ids(b, 'Product'));
+  assert.notDeepEqual(ids(a, 'Brand'), ids(b, 'Brand'));
 });
 
 test('sparse record builds a valid graph', () => {

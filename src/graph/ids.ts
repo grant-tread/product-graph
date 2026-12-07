@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import type { ProductRecord } from '../types.ts';
 
 export function slug(text: string): string {
-  return text.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const s = text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
+  return s === '' ? `h${hash16(text)}` : s; // never empty, so distinct inputs cannot collapse to ''
 }
 
 export function hash16(text: string): string {
