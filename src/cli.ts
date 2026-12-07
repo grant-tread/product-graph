@@ -1,0 +1,92 @@
+import { parseArgs } from 'node:util';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { dirname, extname, join } from 'node:path';
+import { captureToGraphs } from './pipeline.ts';
+import { saveLocalGraph, loadLocalGraph } from './graph/file.ts';
+import { openStore } from './store/sqlite.ts';
+import { getProduct, searchProducts, priceHistory } from './query.ts';
+import type { CaptureInput } from './types.ts';
+
+class UsageError extends Error {}
+
+const USAGE = `usage:
+  capture <file.html|file.json> --url <url> [--at <iso>] [--out <dir>]
+  merge <graph.json>... [--db <path>]
+  get <productId> [--db <path>]
+  search <text> [--db <path>]
+  history <productId> [--db <path>]`;
+
+const CONTENT_TYPES: Record<string, CaptureInput['contentType']> = {
+  '.html': 'text/html',
+  '.json': 'application/json',
+};
+
+function openDb(path: string | undefined) {
+  const p = path ?? process.env.PRODUCT_GRAPH_DB ?? 'data/products.db';
+  mkdirSync(dirname(p), { recursive: true });
+  return openStore(p);
+}
+
+function capture(file: string, url: string | undefined, at: string | undefined, out: string): unknown {
+  const contentType = CONTENT_TYPES[extname(file).toLowerCase()];
+  if (!contentType) throw new UsageError('capture: file must end in .html or .json');
+  if (!url) throw new UsageError('capture: --url is required');
+  const body = readFileSync(file, 'utf8');
+  const graphs = captureToGraphs({ url, capturedAt: at ?? new Date().toISOString(), contentType, body });
+  return graphs.map((g) => {
+    const captureNode = g.nodes.find((n) => n.type === 'CaptureEvent');
+    const hash = (captureNode?.id ?? '').replace(/^capture:/, '');
+    const path = join(out, `${hash}.graph.json`);
+    saveLocalGraph(g, path);
+    return path;
+  });
+}
+
+export function run(argv: readonly string[]): unknown {
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: [...argv],
+      allowPositionals: true,
+      options: {
+        url: { type: 'string' },
+        at: { type: 'string' },
+        out: { type: 'string' },
+        db: { type: 'string' },
+      },
+    });
+  } catch (e) {
+    throw new UsageError((e as Error).message);
+  }
+  const { values, positionals } = parsed;
+  const [cmd, ...args] = positionals;
+  if (cmd === 'capture') {
+    if (args.length !== 1) throw new UsageError('capture: expected one file');
+    return capture(args[0]!, values.url, values.at, values.out ?? 'data/graphs');
+  }
+  if (cmd === 'merge' || cmd === 'get' || cmd === 'search' || cmd === 'history') {
+    if (cmd === 'merge' ? args.length < 1 : args.length !== 1) {
+      throw new UsageError(`${cmd}: wrong number of arguments`);
+    }
+    const store = openDb(values.db);
+    try {
+      if (cmd === 'merge') return args.map((f) => store.merge(loadLocalGraph(f)));
+      if (cmd === 'get') return getProduct(store, args[0]!);
+      if (cmd === 'search') return searchProducts(store, args[0]!);
+      return priceHistory(store, args[0]!);
+    } finally {
+      store.close();
+    }
+  }
+  throw new UsageError(cmd ? `unknown command: ${cmd}` : 'no command given');
+}
+
+if (import.meta.main) {
+  try {
+    console.log(JSON.stringify(run(process.argv.slice(2)), null, 2));
+  } catch (e) {
+    const usage = e instanceof UsageError;
+    console.error(`error: ${(e as Error).message}${usage ? `\n${USAGE}` : ''}`);
+    process.exitCode = usage ? 2 : 1;
+  }
+}
