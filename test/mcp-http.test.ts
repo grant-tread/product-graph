@@ -11,14 +11,14 @@ import type { Socket, AddressInfo } from 'node:net';
 import { captureToGraphs } from '../src/pipeline.ts';
 import { openStore } from '../src/store/sqlite.ts';
 import { handleMessage } from '../src/mcp/server.ts';
-import { httpConfig } from '../src/mcp/http-policy.ts';
+import { httpConfig, MAX_BODY_BYTES } from '../src/mcp/http-policy.ts';
 import type { HttpConfig } from '../src/mcp/http-policy.ts';
 import { createMcpHttpServer } from '../src/mcp/http.ts';
 import type { HttpServerOptions } from '../src/mcp/http.ts';
 
 const LAMP = 'product:gtin:04006381333931';
 const ROOT = new URL('..', import.meta.url);
-const TOKEN = 'test-token-0123456789abcdef';
+const TOKEN = 'test-token-0123456789abcdef-0123456789'; // >= 32 characters
 const MB = 1024 * 1024;
 
 function makeDb(): string {
@@ -84,7 +84,7 @@ function raw(port: number, data: string | Buffer): Promise<string> {
   });
 }
 
-const head = (extra: string) => `POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n${extra}\r\n`;
+const head = (port: number, extra: string) => `POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Type: application/json\r\n${extra}\r\n`;
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const closed = (s: Socket) => new Promise<void>((r) => (s.destroyed ? r() : s.once('close', () => r())));
 
@@ -129,6 +129,9 @@ test('notifications and client responses give 202 with an empty body', async () 
   const n = await rpc(port, { jsonrpc: '2.0', method: 'notifications/initialized' });
   assert.equal(n.status, 202);
   assert.equal(n.text, '');
+  assert.equal(n.headers['content-type'], undefined);
+  assert.equal(n.headers['content-length'], '0');
+  assertStdHeaders(n);
   assert.equal(calls, 1);
   for (const m of [{ jsonrpc: '2.0', id: 9, result: {} }, { jsonrpc: '2.0', id: 9, error: { code: 1, message: 'x' } }]) {
     const r = await rpc(port, m);
@@ -172,7 +175,11 @@ test('policy rejections through a real socket', async () => {
   assertTransportRejection(await send(port, ping, { accept: 'text/event-stream' }), 406);
   assertTransportRejection(await send(port, ping, { 'mcp-protocol-version': '1999-01-01' }), 400);
 
-  const r413 = await raw(port, head('Content-Length: 2000000\r\n'));
+  const badHost = await raw(port, `POST /mcp HTTP/1.1\r\nHost: evil.example:${port}\r\nContent-Type: application/json\r\nContent-Length: ${ping.length}\r\nConnection: close\r\n\r\n${ping}`);
+  assert.match(badHost, /^HTTP\/1\.1 403 /);
+  assert.match(badHost, /"message":"host not allowed"/);
+
+  const r413 = await raw(port, head(port, 'Content-Length: 2000000\r\n'));
   assert.match(r413, /^HTTP\/1\.1 413 /);
   assert.match(r413, /connection: close/i);
   assert.match(r413, /"code":-32000/);
@@ -189,13 +196,39 @@ test('a chunked body of MAX_BODY_BYTES + 1 gives 413 and the socket closes', asy
   const { port } = await start();
   const n = 1_000_001;
   const body = Buffer.concat([
-    Buffer.from(head('Transfer-Encoding: chunked\r\n') + `${n.toString(16)}\r\n`),
+    Buffer.from(head(port, 'Transfer-Encoding: chunked\r\n') + `${n.toString(16)}\r\n`),
     Buffer.alloc(n, 0x20),
     Buffer.from('\r\n0\r\n\r\n'),
   ]);
   const text = await raw(port, body); // resolves on close
   assert.match(text, /^HTTP\/1\.1 413 /);
   assert.match(text, /connection: close/i);
+});
+
+test('a body of exactly MAX_BODY_BYTES is accepted, chunked or with Content-Length', async () => {
+  const { port } = await start();
+  const shell = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', params: { pad: '' } });
+  const body = shell.replace('"pad":""', `"pad":"${'x'.repeat(MAX_BODY_BYTES - shell.length)}"`);
+  assert.equal(Buffer.byteLength(body), MAX_BODY_BYTES);
+  const chunked = await send(port, body); // node's client sends chunked without a Content-Length
+  assert.equal(chunked.status, 200);
+  assert.deepEqual(JSON.parse(chunked.text), { jsonrpc: '2.0', id: 1, result: {} });
+  assert.equal((await send(port, body, { 'content-length': String(MAX_BODY_BYTES) })).status, 200);
+});
+
+test('a request pipelined behind a 413 on the same socket never reaches the handler', async () => {
+  let calls = 0;
+  const { port } = await start({ handle: (rd, m) => { calls++; return handleMessage(rd, m); } });
+  const n = MAX_BODY_BYTES + 1;
+  const ping = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' });
+  const text = await raw(port, Buffer.concat([
+    Buffer.from(head(port, 'Transfer-Encoding: chunked\r\n') + `${n.toString(16)}\r\n`),
+    Buffer.alloc(n, 0x20),
+    Buffer.from('\r\n0\r\n\r\n' + head(port, `Content-Length: ${ping.length}\r\n`) + ping),
+  ]));
+  assert.match(text, /^HTTP\/1\.1 413 /);
+  assert.equal(text.match(/HTTP\/1\.1 /g)?.length, 1, 'exactly one response on the socket');
+  assert.equal(calls, 0);
 });
 
 /** Uploads `total` body bytes while reading, like a client that ignores the early 413; resolves once the socket closes. */
@@ -208,7 +241,7 @@ async function streamBody(port: number, total: number, chunked: boolean): Promis
   const done = closed(sock);
   const chunk = Buffer.alloc(64 * 1024, 0x20);
   const frame = chunked ? Buffer.concat([Buffer.from(`${chunk.length.toString(16)}\r\n`), chunk, Buffer.from('\r\n')]) : chunk;
-  sock.write(head(chunked ? 'Transfer-Encoding: chunked\r\n' : `Content-Length: ${total}\r\n`));
+  sock.write(head(port, chunked ? 'Transfer-Encoding: chunked\r\n' : `Content-Length: ${total}\r\n`));
   for (let sent = 0; sent < total && sock.writable; sent += chunk.length) {
     if (!sock.write(frame)) await new Promise<void>((r) => { sock.once('drain', r); sock.once('close', r); });
   }
@@ -232,7 +265,7 @@ test('a lingering 413 socket is destroyed even if the client never stops sending
   const sock = connect({ port, host: '127.0.0.1', allowHalfOpen: true });
   sock.on('error', () => {});
   sock.resume();
-  sock.write(head('Transfer-Encoding: chunked\r\n'));
+  sock.write(head(port, 'Transfer-Encoding: chunked\r\n'));
   const t0 = Date.now();
   const chunk = Buffer.alloc(64 * 1024, 0x20);
   const frame = Buffer.concat([Buffer.from(`${chunk.length.toString(16)}\r\n`), chunk, Buffer.from('\r\n')]);
@@ -252,7 +285,7 @@ test('a 50 MB chunked stream does not raise RSS by more than 20 MB', async () =>
   sock.resume(); // read and drop the 413
   const chunk = Buffer.alloc(64 * 1024, 0x20);
   const frame = Buffer.concat([Buffer.from(`${chunk.length.toString(16)}\r\n`), chunk, Buffer.from('\r\n')]);
-  sock.write(head('Transfer-Encoding: chunked\r\n'));
+  sock.write(head(port, 'Transfer-Encoding: chunked\r\n'));
   let sent = 0;
   while (sent < 50 * MB && !sock.destroyed) {
     if (!sock.write(frame)) await new Promise<void>((r) => { sock.once('drain', r); sock.once('close', r); });
@@ -269,7 +302,7 @@ test('a slow body is cut by requestTimeoutMs', async () => {
   let calls = 0;
   const { port } = await start({ requestTimeoutMs: 300, handle: () => { calls++; return null; } });
   const t0 = Date.now();
-  await raw(port, head('Content-Length: 10\r\n') + '{');
+  await raw(port, head(port, 'Content-Length: 10\r\n') + '{');
   const elapsed = Date.now() - t0;
   assert.ok(elapsed >= 250 && elapsed < 5000, `closed after ${elapsed} ms`);
   assert.equal(calls, 0);
@@ -281,7 +314,7 @@ test('an idle keep-alive socket is destroyed after idleTimeoutMs', async () => {
   sock.on('error', () => {});
   const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' });
   const answered = new Promise<number>((r) => sock.once('data', () => r(Date.now())));
-  sock.write(head(`Content-Length: ${body.length}\r\n`) + body);
+  sock.write(head(port, `Content-Length: ${body.length}\r\n`) + body);
   const t0 = await answered;
   await closed(sock);
   const idle = Date.now() - t0;
@@ -303,7 +336,7 @@ test('2000 pipelined requests from a client that never reads stay bounded', asyn
   sock.on('error', () => {});
   sock.pause(); // never read
   const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
-  const one = head(`Content-Length: ${body.length}\r\n`) + body;
+  const one = head(port, `Content-Length: ${body.length}\r\n`) + body;
   sock.write(one.repeat(2000));
   await serverSockClosed;
   const growth = (process.memoryUsage().rss - rss0) / MB;
@@ -318,7 +351,7 @@ test('a client that closes right after sending does not break the server', async
   for (let i = 0; i < 20; i++) {
     const sock = connect(port, '127.0.0.1');
     sock.on('error', () => {});
-    sock.write(head(`Content-Length: ${body.length}\r\n`) + body, () => sock.destroy());
+    sock.write(head(port, `Content-Length: ${body.length}\r\n`) + body, () => sock.destroy());
   }
   await delay(100);
   assert.equal((await rpc(port, { jsonrpc: '2.0', id: 2, method: 'ping' })).status, 200);
@@ -329,7 +362,7 @@ test('an aborted body never reaches handle', async () => {
   const { port } = await start({ handle: (rd, m) => { calls++; return handleMessage(rd, m); } });
   const sock = connect(port, '127.0.0.1');
   sock.on('error', () => {});
-  sock.write(head('Content-Length: 100\r\n') + '{"jsonrpc":"2.0"', () => sock.destroy());
+  sock.write(head(port, 'Content-Length: 100\r\n') + '{"jsonrpc":"2.0"', () => sock.destroy());
   await closed(sock);
   await delay(100);
   assert.equal(calls, 0);

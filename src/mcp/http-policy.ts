@@ -26,8 +26,8 @@ export function httpConfig(flags: { readonly host?: string; readonly port?: stri
 
   const rawToken = env.PRODUCT_GRAPH_HTTP_TOKEN;
   const token = rawToken === undefined || rawToken === '' ? null : rawToken;
-  if (token !== null && !/^[\x21-\x7e]{16,512}$/.test(token)) {
-    throw new ConfigError('PRODUCT_GRAPH_HTTP_TOKEN must be 16 to 512 printable ASCII characters without spaces');
+  if (token !== null && !/^[\x21-\x7e]{32,512}$/.test(token)) {
+    throw new ConfigError('PRODUCT_GRAPH_HTTP_TOKEN must be 32 to 512 printable ASCII characters without spaces (try: openssl rand -base64 32)');
   }
 
   const origins = (env.PRODUCT_GRAPH_HTTP_ORIGINS ?? '').split(',').map((s) => s.trim()).filter((s) => s !== '');
@@ -64,6 +64,15 @@ function originAllowed(origin: string, cfg: HttpConfig): boolean {
   }
 }
 
+const LOOPBACK_HOST_HEADER = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?$/i;
+
+/** Host header (single value or not) against a loopback bind; port 0 means ephemeral, so any port. */
+function hostAllowed(host: string | undefined | null, port: number): boolean {
+  const m = typeof host === 'string' ? LOOPBACK_HOST_HEADER.exec(host) : null;
+  if (m === null) return false;
+  return port === 0 || Number(m[1] ?? '80') === port;
+}
+
 const reject = (status: number, message: string, headers?: { [name: string]: string }): Rejection =>
   headers === undefined ? { status, message } : { status, message, headers };
 const BAD_HEADER = reject(400, 'duplicate header');
@@ -74,6 +83,9 @@ export function checkRequest(meta: RequestMeta, cfg: HttpConfig, supportedVersio
     const v = h[name];
     return typeof v === 'string' || v === undefined ? v : null; // null = arrived as an array
   };
+
+  // Blocks DNS rebinding without an Origin, and tunnels quietly publishing a loopback server.
+  if (isLoopbackHost(cfg.host) && !hostAllowed(single('host'), cfg.port)) return reject(403, 'host not allowed');
 
   const origin = single('origin');
   if (origin === null) return BAD_HEADER;

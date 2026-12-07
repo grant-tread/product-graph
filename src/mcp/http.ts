@@ -29,7 +29,10 @@ const noop = () => {};
  * unread input makes the kernel send RST, and the client then drops the response it already had.
  * So: let node half-close (FIN after the response), keep discarding input, destroy after LINGER_MS.
  */
+const lingering = new WeakSet<Socket>(); // marked synchronously, so a request parsed in the same read is caught too
+
 function lingerOnClose(socket: Socket): void {
+  lingering.add(socket);
   // With Connection: close node calls destroySoon() after the response, which destroys at once;
   // without it, node falls back to socket.end(). Instance property, so only this socket changes.
   (socket as { destroySoon?: unknown }).destroySoon = undefined;
@@ -67,7 +70,7 @@ export function createMcpHttpServer(reader: GraphReader, cfg: HttpConfig, opts?:
   function onRequest(req: IncomingMessage, res: ServerResponse): void {
     req.on('error', noop); // aborted or reset sockets must never throw
     res.on('error', noop);
-    if (!req.socket.writable) { // pipelined behind a 413 while lingering: discard
+    if (lingering.has(req.socket)) { // pipelined behind a 413: discard, never handle
       req.resume();
       return;
     }
