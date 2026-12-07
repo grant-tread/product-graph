@@ -11,7 +11,9 @@ const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 100;
 const MAX_LINK_LIMIT = 1000;
 
-interface NodeRow { id: string; type: string; props: string; first_seen: string; last_seen: string }
+interface NodeRow {
+  id: string; type: string; props: string; first_seen: string; last_seen: string; prop_times: string | null;
+}
 interface EdgeRow { id: string; type: string; from_id: string; to_id: string }
 
 const toNode = (r: NodeRow): StoredNode => ({
@@ -25,6 +27,36 @@ const toEdge = (r: EdgeRow): GraphEdge => ({
   id: r.id, type: r.type as EdgeType, from: r.from_id, to: r.to_id,
 });
 const escapeLike = (s: string): string => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+/**
+ * JSON of an object with one fixed top-level key order for a given key set, so equal maps give equal row text.
+ * Not strictly ascending: JavaScript always puts integer-like keys ("2", "10") first.
+ */
+const sortedJson = (o: Record<string, unknown>): string =>
+  JSON.stringify(Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))));
+
+/**
+ * Per-key last-writer-wins: a key takes the value with the greatest (capturedAt, JSON text).
+ * Keys missing from prop_times (or a NULL prop_times) count as written at the row's last_seen.
+ */
+function mergeProps(
+  row: NodeRow, incoming: Readonly<Record<string, unknown>>, at: string,
+): { props: Record<string, unknown>; times: Record<string, string> } {
+  const stored: Record<string, unknown> = JSON.parse(row.props);
+  const storedTimes: Record<string, string> = row.prop_times === null ? {} : JSON.parse(row.prop_times);
+  // Null prototypes so a "__proto__" prop key is assigned as data, not as the prototype.
+  const props: Record<string, unknown> = { __proto__: null, ...stored };
+  const times: Record<string, string> = { __proto__: null };
+  for (const k of Object.keys(stored)) times[k] = Object.hasOwn(storedTimes, k) ? storedTimes[k] : row.last_seen;
+  for (const [k, v] of Object.entries(incoming)) {
+    const wins = !Object.hasOwn(stored, k) || at > times[k]
+      || (at === times[k] && JSON.stringify(v) > JSON.stringify(stored[k]));
+    if (wins) {
+      props[k] = v;
+      times[k] = at;
+    }
+  }
+  return { props, times };
+}
 
 export function openStore(path: string, opts?: { readonly readOnly?: boolean }): GraphStore {
   const readOnly = opts?.readOnly === true;
@@ -45,8 +77,6 @@ function buildStore(db: DatabaseSync, readOnly: boolean): GraphStore {
     : true;
 
   const getRow = db.prepare('SELECT * FROM nodes WHERE id = ?');
-  const insNode = db.prepare('INSERT INTO nodes (id, type, props, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)');
-  const updNode = db.prepare('UPDATE nodes SET props = ?, first_seen = ?, last_seen = ? WHERE id = ?');
   const getEdge = db.prepare('SELECT first_seen, last_seen FROM edges WHERE id = ?');
   const insEdge = db.prepare('INSERT INTO edges (id, type, from_id, to_id, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?)');
   const updEdge = db.prepare('UPDATE edges SET first_seen = ?, last_seen = ? WHERE id = ?');
@@ -89,15 +119,27 @@ function buildStore(db: DatabaseSync, readOnly: boolean): GraphStore {
   }
 
   if (!readOnly) {
-    const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
-    if (version > SCHEMA_VERSION) throw new Error('database schema is newer than this program');
-    if (version < SCHEMA_VERSION) {
-      db.exec('BEGIN');
+    const versionStmt = db.prepare('PRAGMA user_version');
+    const readVersion = (): number => {
+      const v = (versionStmt.get() as { user_version: number }).user_version;
+      if (v > SCHEMA_VERSION) throw new Error('database schema is newer than this program');
+      return v;
+    };
+    if (readVersion() < SCHEMA_VERSION) {
+      // IMMEDIATE takes the write lock up front; the re-read skips work another process finished meanwhile.
+      db.exec('BEGIN IMMEDIATE');
       try {
-        for (const row of db.prepare("SELECT props FROM nodes WHERE type = 'CaptureEvent'").iterate()) {
-          writeLinks(JSON.parse((row as { props: string }).props));
+        const version = readVersion();
+        if (version < 1) {
+          for (const row of db.prepare("SELECT props FROM nodes WHERE type = 'CaptureEvent'").iterate()) {
+            writeLinks(JSON.parse((row as { props: string }).props));
+          }
         }
-        db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+        if (version < SCHEMA_VERSION) {
+          const cols = db.prepare('PRAGMA table_info(nodes)').all() as { name: string }[];
+          if (!cols.some((c) => c.name === 'prop_times')) db.exec('ALTER TABLE nodes ADD COLUMN prop_times TEXT');
+          db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+        }
         db.exec('COMMIT');
       } catch (err) {
         db.exec('ROLLBACK');
@@ -106,7 +148,14 @@ function buildStore(db: DatabaseSync, readOnly: boolean): GraphStore {
     }
   }
 
+  // Prepared after the migration: both name prop_times. A read-only store never merges.
+  const insNode = readOnly ? null
+    : db.prepare('INSERT INTO nodes (id, type, props, first_seen, last_seen, prop_times) VALUES (?, ?, ?, ?, ?, ?)');
+  const updNode = readOnly ? null
+    : db.prepare('UPDATE nodes SET props = ?, prop_times = ?, first_seen = ?, last_seen = ? WHERE id = ?');
+
   function mergeInner(graph: LocalGraph): MergeResult {
+    if (!insNode || !updNode) throw new Error('attempt to write a readonly database');
     const at = graph.capturedAt;
     let nodesInserted = 0;
     let nodesUpdated = 0;
@@ -115,7 +164,12 @@ function buildStore(db: DatabaseSync, readOnly: boolean): GraphStore {
       if (node.type === 'CaptureEvent') writeLinks(node.props);
       const row = getRow.get(node.id) as NodeRow | undefined;
       if (!row) {
-        insNode.run(node.id, node.type, JSON.stringify(node.props), at, at);
+        if (APPEND_ONLY.has(node.type)) {
+          insNode.run(node.id, node.type, JSON.stringify(node.props), at, at, null);
+        } else {
+          const times = Object.fromEntries(Object.keys(node.props).map((k) => [k, at]));
+          insNode.run(node.id, node.type, sortedJson(node.props), at, at, sortedJson(times));
+        }
         nodesInserted++;
         continue;
       }
@@ -123,10 +177,10 @@ function buildStore(db: DatabaseSync, readOnly: boolean): GraphStore {
         throw new ValidationError(`node ${node.id}: type ${node.type} conflicts with stored type ${row.type}`);
       }
       if (APPEND_ONLY.has(node.type)) continue;
-      const old = JSON.parse(row.props);
-      const props = at >= row.last_seen ? { ...old, ...node.props } : { ...node.props, ...old };
+      const { props, times } = mergeProps(row, node.props, at);
       updNode.run(
-        JSON.stringify(props),
+        sortedJson(props),
+        sortedJson(times),
         at < row.first_seen ? at : row.first_seen,
         at > row.last_seen ? at : row.last_seen,
         node.id,
