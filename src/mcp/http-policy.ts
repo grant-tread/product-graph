@@ -4,7 +4,8 @@ import { isIP } from 'node:net';
 export const MCP_PATH = '/mcp';
 export const MAX_BODY_BYTES = 1_000_000;
 const MAX_ORIGINS = 20;
-const LOOPBACK_ORIGIN_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const LOOPBACK_NAMES = ['localhost', '127.0.0.1', '[::1]'];
+const LOOPBACK_ORIGIN_HOSTS = new Set(LOOPBACK_NAMES);
 
 export class ConfigError extends Error {}
 
@@ -19,10 +20,14 @@ export function isLoopbackHost(host: string): boolean {
 
 export function httpConfig(flags: { readonly host?: string; readonly port?: string }, env: Record<string, string | undefined>): HttpConfig {
   const host = flags.host ?? env.PRODUCT_GRAPH_HTTP_HOST ?? '127.0.0.1';
-  if (host !== 'localhost' && isIP(host) === 0) throw new ConfigError('PRODUCT_GRAPH_HTTP_HOST must be localhost or an IP address');
+  if (host !== 'localhost' && isIP(host) === 0) {
+    throw new ConfigError(`${flags.host !== undefined ? '--host' : 'PRODUCT_GRAPH_HTTP_HOST'} must be localhost or an IP address`);
+  }
 
   const portText = flags.port ?? env.PRODUCT_GRAPH_HTTP_PORT ?? '3920';
-  if (!/^\d{1,5}$/.test(portText) || Number(portText) > 65535) throw new ConfigError('PRODUCT_GRAPH_HTTP_PORT must be an integer from 0 to 65535');
+  if (!/^\d{1,5}$/.test(portText) || Number(portText) > 65535) {
+    throw new ConfigError(`${flags.port !== undefined ? '--port' : 'PRODUCT_GRAPH_HTTP_PORT'} must be an integer from 0 to 65535`);
+  }
 
   const rawToken = env.PRODUCT_GRAPH_HTTP_TOKEN;
   const token = rawToken === undefined || rawToken === '' ? null : rawToken;
@@ -54,23 +59,24 @@ export function tokenMatches(authorization: string | undefined, token: string): 
 
 function originAllowed(origin: string, cfg: HttpConfig): boolean {
   const lower = origin.toLowerCase();
-  if (cfg.allowedOrigins.includes(lower)) return true;
-  if (!isLoopbackHost(cfg.host)) return false;
-  try {
-    const u = new URL(origin);
-    return u.protocol === 'http:' && u.origin === lower && LOOPBACK_ORIGIN_HOSTS.has(u.hostname);
-  } catch {
-    return false;
-  }
+  let u: URL;
+  try { u = new URL(origin); } catch { return false; }
+  const defaultPort = u.protocol === 'http:' ? ':80' : u.protocol === 'https:' ? ':443' : null;
+  if (lower !== u.origin && (defaultPort === null || lower !== u.origin + defaultPort)) return false;
+  if (cfg.allowedOrigins.includes(u.origin)) return true;
+  return isLoopbackHost(cfg.host) && u.protocol === 'http:' && LOOPBACK_ORIGIN_HOSTS.has(u.hostname);
 }
 
-const LOOPBACK_HOST_HEADER = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?$/i;
+const HOST_HEADER = /^(\[[^\]]*\]|[^:[\]]*)(?::(\d{1,5}))?$/;
 
-/** Host header (single value or not) against a loopback bind; port 0 means ephemeral, so any port. */
-function hostAllowed(host: string | undefined | null, port: number): boolean {
-  const m = typeof host === 'string' ? LOOPBACK_HOST_HEADER.exec(host) : null;
+/** Host header against a loopback bind; port 0 means ephemeral, so any port. */
+function hostAllowed(host: string | undefined | null, cfg: HttpConfig): boolean {
+  const m = typeof host === 'string' ? HOST_HEADER.exec(host) : null;
   if (m === null) return false;
-  return port === 0 || Number(m[1] ?? '80') === port;
+  const bound = isIP(cfg.host) === 6 ? `[${cfg.host}]` : cfg.host;
+  const name = m[1]!.toLowerCase();
+  if (!LOOPBACK_NAMES.includes(name) && !(isIP(cfg.host) !== 0 && name === bound)) return false;
+  return cfg.port === 0 || Number(m[2] ?? '80') === cfg.port;
 }
 
 const reject = (status: number, message: string, headers?: { [name: string]: string }): Rejection =>
@@ -81,11 +87,13 @@ export function checkRequest(meta: RequestMeta, cfg: HttpConfig, supportedVersio
   const h = meta.headers;
   const single = (name: string): string | undefined | null => {
     const v = h[name];
-    return typeof v === 'string' || v === undefined ? v : null; // null = arrived as an array
+    if (typeof v === 'string' || v === undefined) return v;
+    if (name === 'accept') return v.join(',');
+    return v.length === 1 ? v[0] : null; // null = a duplicate
   };
 
   // Blocks DNS rebinding without an Origin, and tunnels quietly publishing a loopback server.
-  if (isLoopbackHost(cfg.host) && !hostAllowed(single('host'), cfg.port)) return reject(403, 'host not allowed');
+  if (isLoopbackHost(cfg.host) && !hostAllowed(single('host'), cfg)) return reject(403, 'host not allowed');
 
   const origin = single('origin');
   if (origin === null) return BAD_HEADER;
