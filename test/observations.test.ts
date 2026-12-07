@@ -36,7 +36,7 @@ const r = reader(
     edge('product:sku:1', 'offers', 'offer:b'), edge('product:sku:1', 'offers', 'offer:c'),
     edge('product:sku:1', 'offers', 'offer:missing'), edge('product:sku:1', 'offers', 'brand:x'),
     edge('product:sku:1', 'offers', 'offer:weird'),
-    edge('offer:a', 'seller', 'org:gone'), edge('offer:a', 'seller', 'org:amy'),
+    edge('offer:a', 'seller', 'org:aaa-gone'), edge('offer:a', 'seller', 'org:amy'),
     edge('offer:b', 'seller', 'org:nameless'),
   ],
 );
