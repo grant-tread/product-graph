@@ -77,6 +77,7 @@ function loadProduct(v: unknown, where: string, hosts: ReadonlySet<string>): Cat
   if (offers.length === 0) bad(`${where}.offers must not be empty`);
   if (new Set(offers.map((o) => o.shop)).size !== offers.length) bad(`${where} has two offers from one shop`);
   if (new Set(offers.map((o) => o.currency)).size !== 1) bad(`${where} offers must share one currency`);
+  if (new Set(offers.map((o) => o.availability)).size !== offers.length) bad(`${where} offers must have distinct availability`);
   return {
     key, name: text(p, 'name', where), brand: text(p, 'brand', where), gtin,
     mpn: text(p, 'mpn', where), description: text(p, 'description', where),

@@ -40,7 +40,7 @@
           "sku": "BRG-AERO1",
           "price": "33.47",
           "currency": "USD",
-          "availability": "InStock",
+          "availability": "OutOfStock",
           "profile": "microdata"
         },
         {
@@ -48,7 +48,7 @@
           "sku": "CDR-AERO1",
           "price": "47.17",
           "currency": "USD",
-          "availability": "OutOfStock",
+          "availability": "PreOrder",
           "profile": "og"
         }
       ]
@@ -70,7 +70,7 @@
           "sku": "BRG-TRAI2",
           "price": "73.69",
           "currency": "USD",
-          "availability": "InStock",
+          "availability": "OutOfStock",
           "profile": "jsonld"
         },
         {
@@ -100,7 +100,7 @@
           "sku": "ALP-NOVA3",
           "price": "87.28",
           "currency": "EUR",
-          "availability": "InStock",
+          "availability": "PreOrder",
           "profile": "bloated"
         },
         {
@@ -146,7 +146,7 @@
           "sku": "BRG-PINE4",
           "price": "127.06",
           "currency": "USD",
-          "availability": "PreOrder",
+          "availability": "OutOfStock",
           "profile": "og"
         }
       ]
@@ -168,7 +168,7 @@
           "sku": "ALP-ORBI5",
           "price": "153.91",
           "currency": "USD",
-          "availability": "InStock",
+          "availability": "OutOfStock",
           "profile": "jsonld"
         },
         {
@@ -176,7 +176,7 @@
           "sku": "BRG-ORBI5",
           "price": "167.28",
           "currency": "USD",
-          "availability": "InStock",
+          "availability": "PreOrder",
           "profile": "microdata"
         },
         {
@@ -184,7 +184,7 @@
           "sku": "CDR-ORBI5",
           "price": "180.87",
           "currency": "USD",
-          "availability": "OutOfStock",
+          "availability": "InStock",
           "profile": "bloated"
         }
       ]
@@ -206,7 +206,7 @@
           "sku": "CDR-SUMM6",
           "price": "207.17",
           "currency": "EUR",
-          "availability": "InStock",
+          "availability": "PreOrder",
           "profile": "broken"
         },
         {
@@ -214,7 +214,7 @@
           "sku": "ALP-SUMM6",
           "price": "193.91",
           "currency": "EUR",
-          "availability": "PreOrder",
+          "availability": "InStock",
           "profile": "jsonld"
         }
       ]
@@ -244,7 +244,7 @@
           "sku": "BRG-EMBE7",
           "price": "234.35",
           "currency": "USD",
-          "availability": "InStock",
+          "availability": "OutOfStock",
           "profile": "og"
         },
         {
@@ -252,7 +252,7 @@
           "sku": "CDR-EMBE7",
           "price": "247.50",
           "currency": "USD",
-          "availability": "OutOfStock",
+          "availability": "PreOrder",
           "profile": "jsonld"
         }
       ]
@@ -274,7 +274,7 @@
           "sku": "BRG-PULS8",
           "price": "274.46",
           "currency": "USD",
-          "availability": "InStock",
+          "availability": "OutOfStock",
           "profile": "microdata"
         },
         {
@@ -304,7 +304,7 @@
           "sku": "ALP-LUME9",
           "price": "287.50",
           "currency": "EUR",
-          "availability": "InStock",
+          "availability": "PreOrder",
           "profile": "og"
         },
         {
@@ -350,7 +350,7 @@
           "sku": "BRG-QUIL10",
           "price": "327.94",
           "currency": "USD",
-          "availability": "PreOrder",
+          "availability": "OutOfStock",
           "profile": "jsonld"
         }
       ]
@@ -372,7 +372,7 @@
           "sku": "ALP-TIDE11",
           "price": "354.46",
           "currency": "USD",
-          "availability": "InStock",
+          "availability": "OutOfStock",
           "profile": "microdata"
         },
         {
@@ -380,7 +380,7 @@
           "sku": "BRG-TIDE11",
           "price": "368.05",
           "currency": "USD",
-          "availability": "InStock",
+          "availability": "PreOrder",
           "profile": "bloated"
         },
         {
@@ -388,7 +388,7 @@
           "sku": "CDR-TIDE11",
           "price": "381.09",
           "currency": "USD",
-          "availability": "OutOfStock",
+          "availability": "InStock",
           "profile": "og"
         }
       ]
@@ -410,7 +410,7 @@
           "sku": "CDR-FORG12",
           "price": "407.83",
           "currency": "EUR",
-          "availability": "InStock",
+          "availability": "PreOrder",
           "profile": "jsonld"
         },
         {
@@ -418,7 +418,7 @@
           "sku": "ALP-FORG12",
           "price": "394.35",
           "currency": "EUR",
-          "availability": "PreOrder",
+          "availability": "InStock",
           "profile": "microdata"
         }
       ]
