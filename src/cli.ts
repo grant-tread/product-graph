@@ -2,6 +2,7 @@ import { parseArgs } from 'node:util';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { captureToGraphs } from './pipeline.ts';
+import { captureLive, firecrawlConfigFromEnv } from './capture/firecrawl.ts';
 import { saveLocalGraph, loadLocalGraph } from './graph/file.ts';
 import { openStore } from './store/sqlite.ts';
 import { getProduct, searchProducts, priceHistory } from './query.ts';
@@ -11,6 +12,7 @@ class UsageError extends Error {}
 
 const USAGE = `usage:
   capture <file.html|file.json> --url <url> [--at <iso>] [--out <dir>]
+  capture-url <url> [--out <dir>]
   merge <graph.json>... [--db <path>]
   get <productId> [--db <path>]
   search <text> [--db <path>]
@@ -27,13 +29,8 @@ function openDb(path: string | undefined) {
   return openStore(p);
 }
 
-function capture(file: string, url: string | undefined, at: string | undefined, out: string): unknown {
-  const contentType = CONTENT_TYPES[extname(file).toLowerCase()];
-  if (!contentType) throw new UsageError('capture: file must end in .html or .json');
-  if (!url) throw new UsageError('capture: --url is required');
-  const body = readFileSync(file, 'utf8');
-  const graphs = captureToGraphs({ url, capturedAt: at ?? new Date().toISOString(), contentType, body });
-  return graphs.map((g) => {
+function writeGraphs(input: CaptureInput, out: string): string[] {
+  return captureToGraphs(input).map((g) => {
     const captureNode = g.nodes.find((n) => n.type === 'CaptureEvent');
     const hash = (captureNode?.id ?? '').replace(/^capture:/, '');
     const path = join(out, `${hash}.graph.json`);
@@ -42,7 +39,16 @@ function capture(file: string, url: string | undefined, at: string | undefined, 
   });
 }
 
+function capture(file: string, url: string | undefined, at: string | undefined, out: string): unknown {
+  const contentType = CONTENT_TYPES[extname(file).toLowerCase()];
+  if (!contentType) throw new UsageError('capture: file must end in .html or .json');
+  if (!url) throw new UsageError('capture: --url is required');
+  const body = readFileSync(file, 'utf8');
+  return writeGraphs({ url, capturedAt: at ?? new Date().toISOString(), contentType, body }, out);
+}
+
 export function run(argv: readonly string[]): unknown {
+  // capture-url returns a Promise; main awaits it.
   let parsed;
   try {
     parsed = parseArgs({
@@ -64,6 +70,11 @@ export function run(argv: readonly string[]): unknown {
     if (args.length !== 1) throw new UsageError('capture: expected one file');
     return capture(args[0]!, values.url, values.at, values.out ?? 'data/graphs');
   }
+  if (cmd === 'capture-url') {
+    if (args.length !== 1) throw new UsageError('capture-url: expected one url');
+    const out = values.out ?? 'data/graphs';
+    return captureLive(args[0]!, firecrawlConfigFromEnv()).then((input) => writeGraphs(input, out));
+  }
   if (cmd === 'merge' || cmd === 'get' || cmd === 'search' || cmd === 'history') {
     if (cmd === 'merge' ? args.length < 1 : args.length !== 1) {
       throw new UsageError(`${cmd}: wrong number of arguments`);
@@ -83,7 +94,7 @@ export function run(argv: readonly string[]): unknown {
 
 if (import.meta.main) {
   try {
-    console.log(JSON.stringify(run(process.argv.slice(2)), null, 2));
+    console.log(JSON.stringify(await run(process.argv.slice(2)), null, 2));
   } catch (e) {
     const usage = e instanceof UsageError;
     console.error(`error: ${(e as Error).message}${usage ? `\n${USAGE}` : ''}`);
