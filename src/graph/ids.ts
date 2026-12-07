@@ -1,0 +1,30 @@
+import { createHash } from 'node:crypto';
+import type { ProductRecord } from '../types.ts';
+
+export function slug(text: string): string {
+  return text.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+export function hash16(text: string): string {
+  return createHash('sha256').update(text).digest('hex').slice(0, 16);
+}
+
+const DROPPED_PARAMS = new Set(['gclid', 'fbclid', 'ref']);
+
+export function canonicalUrl(url: string): string {
+  const u = new URL(url); // host is lowercased by URL
+  u.hash = '';
+  for (const key of [...u.searchParams.keys()]) {
+    if (key.startsWith('utm_') || DROPPED_PARAMS.has(key)) u.searchParams.delete(key);
+  }
+  if (u.pathname.length > 1 && u.pathname.endsWith('/')) u.pathname = u.pathname.slice(0, -1);
+  return u.href;
+}
+
+export function productId(record: ProductRecord): string {
+  const canonical = canonicalUrl(record.source.url);
+  if (record.gtin) return `product:gtin:${record.gtin}`;
+  if (record.brand && record.mpn) return `product:mpn:${slug(record.brand)}:${slug(record.mpn)}`;
+  if (record.sku) return `product:sku:${new URL(canonical).hostname}:${slug(record.sku)}`;
+  return `product:url:${hash16(canonical)}`;
+}
