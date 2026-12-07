@@ -5,7 +5,7 @@ import { connect } from 'node:net';
 import type { Socket, AddressInfo } from 'node:net';
 import type { GraphReader } from '../src/types.ts';
 import { handleMessage } from '../src/mcp/server.ts';
-import { httpConfig } from '../src/mcp/http-policy.ts';
+import { httpConfig, MAX_BODY_BYTES } from '../src/mcp/http-policy.ts';
 import type { HttpConfig } from '../src/mcp/http-policy.ts';
 import { createMcpHttpServer } from '../src/mcp/http.ts';
 import type { HttpServerOptions } from '../src/mcp/http.ts';
@@ -160,12 +160,23 @@ test('requests without an Authorization header never count as failures', async (
   assert.equal((await once(port, msg(port, [CT, GOOD_AUTH]))).status, 200);
 });
 
-test('handled requests are rate limited per window on a keep-alive socket; 404 and 415 do not count', async () => {
+test('404 and 415 replies do not reduce the handled-request allowance', async () => {
   const h = counting();
-  const { port } = await start({ handle: h.handle, rateLimit: { maxRequests: 5, windowMs: 1000 } });
+  // window far longer than the test, so it cannot roll under load
+  const { port } = await start({ handle: h.handle, rateLimit: { maxRequests: 5, windowMs: 60_000 } });
   const c = open(port);
   for (let i = 0; i < 10; i++) assert.equal((await c.send(msg(port, [CT], PING, '/other'))).status, 404);
   for (let i = 0; i < 10; i++) assert.equal((await c.send(msg(port, ['Content-Type: text/plain']))).status, 415);
+  for (let i = 0; i < 5; i++) assert.equal((await c.send(msg(port, [CT]))).status, 200, `ping ${i + 1}`);
+  assertError(await c.send(msg(port, [CT])), 429, -32000, 'too many requests');
+  assert.equal(h.calls, 5);
+  c.sock.destroy();
+});
+
+test('handled requests are rate limited per window on a keep-alive socket', async () => {
+  const h = counting();
+  const { port } = await start({ handle: h.handle, rateLimit: { maxRequests: 5, windowMs: 1000 } });
+  const c = open(port);
   for (let i = 0; i < 5; i++) assert.equal((await c.send(msg(port, [CT]))).status, 200, `ping ${i + 1}`);
   const limited = await c.send(msg(port, [CT]));
   assertError(limited, 429, -32000, 'too many requests');
@@ -178,27 +189,115 @@ test('handled requests are rate limited per window on a keep-alive socket; 404 a
   c.sock.destroy();
 });
 
+/** Opens `n` client sockets one after another; returns them with the server side of each, in order. */
+async function fill(server: Server, port: number, n: number) {
+  const conns: ReturnType<typeof open>[] = [];
+  const serverSocks: Socket[] = [];
+  for (let i = 0; i < n; i++) {
+    const accepted = new Promise<Socket>((r) => server.once('connection', r));
+    conns.push(open(port));
+    serverSocks.push(await accepted);
+  }
+  return { conns, serverSocks };
+}
+
+const serverClosed = (s: Socket) => new Promise<void>((r) => (s.destroyed ? r() : s.once('close', () => r())));
+
+/** A new socket that sends a ping is dropped with zero bytes received. */
+async function assertDropped(port: number) {
+  const c = open(port);
+  c.sock.write(msg(port, [CT]));
+  await withTimeout(c.closed, 1000, 'dropped socket close');
+  assert.equal(c.received(), 0);
+}
+
 test('sockets per address are capped; a freed slot can be used again', async () => {
   const { server, port } = await start({ maxConnectionsPerAddress: 3 });
-  const serverSocks: Socket[] = [];
-  server.on('connection', (s) => serverSocks.push(s));
-  const conns = [];
-  for (let i = 0; i < 3; i++) {
-    const accepted = new Promise((r) => server.once('connection', r));
-    conns.push(open(port));
-    await accepted;
-  }
-  const fourth = open(port);
-  fourth.sock.write(msg(port, [CT]));
-  await withTimeout(fourth.closed, 1000, 'fourth socket close');
-  assert.equal(fourth.received(), 0);
+  const { conns, serverSocks } = await fill(server, port, 3);
+  await assertDropped(port);
 
   assert.equal((await conns[1]!.send(msg(port, [CT]))).status, 200, 'the first three still work');
-  const freed = new Promise((r) => serverSocks[0]!.once('close', r));
   conns[0]!.sock.destroy();
-  await withTimeout(freed, 2500, 'server side of the freed socket');
+  await withTimeout(serverClosed(serverSocks[0]!), 2500, 'server side of the freed socket');
   assert.equal((await once(port, msg(port, [CT]))).status, 200);
   for (const c of conns) c.sock.destroy();
+});
+
+test('closing a socket frees exactly one slot', async () => {
+  const { server, port } = await start({ maxConnectionsPerAddress: 3 });
+  const { conns, serverSocks } = await fill(server, port, 3);
+  conns[0]!.sock.destroy();
+  await withTimeout(serverClosed(serverSocks[0]!), 2500, 'server side of the closed socket');
+  const held = open(port);
+  assert.equal((await held.send(msg(port, [CT]))).status, 200, 'the freed slot is usable');
+  await assertDropped(port);
+  held.sock.destroy();
+  for (const c of conns) c.sock.destroy();
+});
+
+test('slots are freed when sockets are reset by the client or cut by the idle timeout', async () => {
+  const { server, port } = await start({ maxConnectionsPerAddress: 3, idleTimeoutMs: 300 });
+  const reset = await fill(server, port, 3);
+  for (const c of reset.conns) c.sock.resetAndDestroy();
+  await withTimeout(Promise.all(reset.serverSocks.map(serverClosed)), 2500, 'server side of reset sockets');
+  assert.equal((await once(port, msg(port, [CT]))).status, 200, 'after client resets');
+
+  const idle = await fill(server, port, 3);
+  await withTimeout(Promise.all(idle.serverSocks.map(serverClosed)), 4000, 'idle timeout');
+  assert.equal((await once(port, msg(port, [CT]))).status, 200, 'after idle timeouts');
+});
+
+/** A chunked body of MAX_BODY_BYTES + 1, sent in full. */
+function chunkedOverflow(port: number): string {
+  const n = MAX_BODY_BYTES + 1;
+  return `POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n${CT}\r\nTransfer-Encoding: chunked\r\n\r\n${n.toString(16)}\r\n${' '.repeat(n)}\r\n0\r\n\r\n`;
+}
+
+test('only requests whose body was fully received spend the allowance', async () => {
+  const { server, port } = await start({ rateLimit: { maxRequests: 1 } });
+  const big = open(port); // the whole body including its last chunk is sent, so 'end' can fire after the 413
+  assertError(await big.send(chunkedOverflow(port)), 413, -32000, 'payload too large');
+  await withTimeout(big.closed, 2500, '413 socket close');
+
+  const c = open(port);
+  const seen = new Promise((r) => server.once('request', r));
+  c.sock.write(`POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n${CT}\r\nContent-Length: 100\r\n\r\n{"j`);
+  await withTimeout(seen, 2500, 'partial request reaches the server');
+  c.sock.destroy();
+  await delay(100);
+
+  assert.equal((await once(port, msg(port, [CT]))).status, 200);
+});
+
+test('during an auth block the block is checked before the policy', async () => {
+  const { port } = await start({ rateLimit: { authFailMax: 2, authBlockMs: 60_000 } }, WITH_AUTH);
+  for (let i = 0; i < 2; i++) assert.equal((await once(port, msg(port, [CT, BAD_AUTH]))).status, 401);
+  for (const lines of [[CT, BAD_AUTH], [CT, GOOD_AUTH, 'Origin: http://evil.example']]) {
+    const c = open(port);
+    const r = await c.send(msg(port, lines));
+    assertError(r, 429, -32000, 'too many failed authentication attempts');
+    assert.equal(r.headers.connection, 'close');
+    await withTimeout(c.closed, 2500, 'blocked socket close');
+  }
+});
+
+test('only a 401 counts as an auth failure, not other rejections that carry Authorization', async () => {
+  const { port } = await start({ rateLimit: { authFailMax: 2, authBlockMs: 60_000 } }, WITH_AUTH);
+  assertError(await once(port, msg(port, [CT, BAD_AUTH, 'Origin: http://evil.example'])), 403, -32000, 'origin not allowed');
+  assertError(await once(port, msg(port, [CT, CT, GOOD_AUTH])), 400, -32000, 'duplicate header');
+  assert.equal((await once(port, msg(port, [CT, GOOD_AUTH]))).status, 200);
+});
+
+test('a request that may have been cut at maxHeadersCount gets 431 and is never handled', async () => {
+  const { port } = await start();
+  const junk = (n: number) => Array.from({ length: n }, (_, i) => `X-Junk-${i}: 1`);
+  const c = open(port);
+  const r = await c.send(msg(port, [CT, ...junk(62), `Host: 127.0.0.1:${port}`]));
+  assertError(r, 431, -32000, 'too many headers');
+  assert.equal(r.headers.connection, 'close');
+  await withTimeout(c.closed, 2500, '431 socket close');
+  // Host, Content-Type, 57 junk, Content-Length: 60 header lines
+  assert.equal((await once(port, msg(port, [CT, ...junk(57)]))).status, 200);
 });
 
 test('no error body built by the server has an id key', async () => {
@@ -208,6 +307,7 @@ test('no error body built by the server has an id key', async () => {
   });
   assertError(await once(port, msg(port, [CT, 'Origin: http://evil.example'])), 403, -32000);
   assertError(await once(port, `POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n${CT}\r\nContent-Length: 2000000\r\n\r\n`), 413, -32000);
+  assertError(await once(port, chunkedOverflow(port)), 413, -32000, 'payload too large'); // streaming overflow path
   assertError(await once(port, msg(port, [CT], '{nope')), 400, -32700, 'Parse error');
   assertError(await once(port, msg(port, [CT], JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'boom' }))), 500, -32603, 'Internal error');
   assert.equal((await once(port, msg(port, [CT]))).status, 200);

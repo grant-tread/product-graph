@@ -20,6 +20,7 @@ const HEADERS_TIMEOUT_MS = 10_000;
 const KEEP_ALIVE_TIMEOUT_MS = 5_000;
 const CONNECTIONS_CHECK_MS = 1_000; // how often node enforces requestTimeout (its default is 30 s)
 const MAX_CONNECTIONS_PER_ADDRESS = 16;
+const MAX_HEADERS = 64;
 const CLOSING_STATUSES = [401, 403, 413];
 const LINGER_MS = 2_000; // how long a closing socket keeps draining input before it is destroyed
 const BARE_400 = 'HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n';
@@ -111,6 +112,12 @@ export function createMcpHttpServer(reader: GraphReader, cfg: HttpConfig, opts?:
       return;
     }
 
+    // Node drops header lines past maxHeadersCount, so a duplicate there would go unseen: refuse a possibly truncated request.
+    if (req.rawHeaders.length >= 2 * MAX_HEADERS) {
+      reply(431, rpcError(-32000, 'too many headers'), undefined, true);
+      return;
+    }
+
     // headersDistinct keeps repeated lines that req.headers silently drops, so the policy can refuse them.
     const rejection = checkRequest({ method: req.method, url: req.url, headers: req.headersDistinct }, cfg, SUPPORTED_PROTOCOL_VERSIONS);
     if (rejection !== null) {
@@ -151,7 +158,7 @@ export function createMcpHttpServer(reader: GraphReader, cfg: HttpConfig, opts?:
     connectionsCheckingInterval: Math.min(CONNECTIONS_CHECK_MS, requestTimeoutMs),
   }, onRequest);
   server.keepAliveTimeout = Math.min(KEEP_ALIVE_TIMEOUT_MS, idleTimeoutMs); // between requests this replaces the idle timeout
-  server.maxHeadersCount = 64;
+  server.maxHeadersCount = MAX_HEADERS;
   server.maxConnections = 64;
   server.maxRequestsPerSocket = 1000;
   server.on('connection', (socket: Socket) => {
