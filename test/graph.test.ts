@@ -82,8 +82,8 @@ test('identifier fallbacks', () => {
 });
 
 test('non-ASCII brands with the same mpn do not collide', () => {
-  const a = buildLocalGraph(bare({ brand: 'ソニー', mpn: 'A1' }));
-  const b = buildLocalGraph(bare({ brand: 'キヤノン', mpn: 'A1' }));
+  const a = buildLocalGraph(bare({ brand: 'ソニー', mpn: 'A100' }));
+  const b = buildLocalGraph(bare({ brand: 'キヤノン', mpn: 'A100' }));
   assert.notDeepEqual(ids(a, 'Product'), ids(b, 'Product'));
   assert.notDeepEqual(ids(a, 'Brand'), ids(b, 'Brand'));
 });
@@ -105,4 +105,13 @@ test('save then load round-trips; tampered file throws', () => {
   tampered.nodes[0].props.name = null;
   writeFileSync(path, JSON.stringify(tampered));
   assert.throws(() => loadLocalGraph(path), ValidationError);
+});
+
+test('two junk-mpn listings share no Product node id', () => {
+  const a = buildLocalGraph(bare({ brand: 'Lumina', mpn: 'N/A', source: { ...bare({}).source, url: 'https://shop.example.com/a' } }));
+  const b = buildLocalGraph(bare({ brand: 'Lumina', mpn: 'N/A', source: { ...bare({}).source, url: 'https://shop.example.com/b' } }));
+  const [ia] = ids(a, 'Product');
+  const [ib] = ids(b, 'Product');
+  assert.notEqual(ia, ib);
+  assert.match(ia, /^product:url:/);
 });

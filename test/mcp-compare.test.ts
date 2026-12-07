@@ -42,9 +42,9 @@ test('tools/list advertises compare_offers fourth', () => {
   assert.match(tools[0].description, /'@id'.*canonical/);
 });
 
-test('initialize reports 0.5.0 and mentions compare_offers', () => {
+test('initialize reports 0.6.0 and mentions compare_offers', () => {
   const r = rpcOn(one, { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }).result;
-  assert.equal(r.serverInfo.version, '0.5.0');
+  assert.equal(r.serverInfo.version, '0.6.0');
   assert.match(r.instructions, /compare_offers/);
 });
 
