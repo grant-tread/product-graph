@@ -31,15 +31,37 @@ function perPage(id: Arm['id'], render: (page: Page) => string): Arm {
   };
 }
 
+// The bench question templates (S7); left in, they make boilerplate windows win.
+const TEMPLATE_WORDS: ReadonlySet<string> =
+  new Set(['what', 'the', 'price', 'which', 'shop', 'sells', 'for', 'lowest', 'stock', 'gtin']);
+
 const terms = (s: string): ReadonlySet<string> => new Set(Array.from(s.matchAll(TERM_RE), (m) => m[0].toLowerCase()));
+const questionTerms = (q: string): readonly string[] => [...terms(q)].filter((t) => !TEMPLATE_WORDS.has(t));
 
 interface Window { readonly pageId: string; readonly offset: number; readonly text: string; readonly terms: ReadonlySet<string> }
+
+const isSpace = (c: string | undefined): boolean => c !== undefined && /\s/.test(c);
+
+/** Moves the nominal [s, e) cuts off any run of non-whitespace (so `159.00` is never cut to `59.00`). */
+function snap(text: string, s: number, e: number): string {
+  let start = s;
+  if (s > 0 && !isSpace(text[s - 1])) {
+    const ws = text.slice(s, e).search(/\s/);
+    start = ws === -1 ? e : s + ws + 1;
+  }
+  let end = e;
+  if (e < text.length && !isSpace(text[e - 1]) && !isSpace(text[e])) {
+    const ws = text.slice(start, e).search(/\s\S*$/);
+    end = ws === -1 ? start : start + ws;
+  }
+  return end > start ? text.slice(start, end) : text.slice(s, e);
+}
 
 /** Windows start every WINDOW_STEP chars and stop once one reaches the end, so a page under 800 chars is one window. */
 function windowsOf(pageId: string, text: string): Window[] {
   const out: Window[] = [];
   for (let offset = 0; ; offset += WINDOW_STEP) {
-    const slice = text.slice(offset, offset + WINDOW_LENGTH);
+    const slice = snap(text, offset, Math.min(offset + WINDOW_LENGTH, text.length));
     out.push({ pageId, offset, text: slice, terms: terms(slice) });
     if (offset + WINDOW_LENGTH >= text.length) return out;
   }
@@ -52,9 +74,9 @@ const lexicalRag: Arm = {
   prepare(pages) {
     const windows = pages.flatMap((p) => windowsOf(p.id, visibleText(p.html)));
     return (task) => {
-      const q = terms(task.question);
+      const q = questionTerms(task.question);
       return windows
-        .map((w) => ({ w, score: [...q].filter((t) => w.terms.has(t)).length }))
+        .map((w) => ({ w, score: q.filter((t) => w.terms.has(t)).length }))
         .filter((s) => s.score > 0)
         .sort((a, b) => b.score - a.score || codeUnitOrder(a.w.pageId, b.w.pageId) || a.w.offset - b.w.offset)
         .slice(0, TOP_WINDOWS)

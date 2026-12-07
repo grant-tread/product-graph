@@ -168,6 +168,81 @@ test('R: at most 5 windows; zero-score windows dropped', () => {
   assert.equal(rag(pages, 'toaster'), '');
 });
 
+/** 'kettle kettle ...' cut to `len`, with strings written over it at the given offsets. */
+function spaced(len: number, words: readonly (readonly [number, string])[]): string {
+  const chars = [...'kettle '.repeat(Math.ceil(len / 7)).slice(0, len)];
+  for (const [at, w] of words) chars.splice(at, w.length, ...w);
+  return chars.join('');
+}
+
+test('R: windows never start or end inside a run of non-whitespace', () => {
+  // Prices straddle the nominal cuts at 700 (start), 800 (end of window 0) and 1500 (end of window 700).
+  const text = spaced(2000, [[698, ' 159.00 k'], [794, ' 159.00 '], [1498, '159.00']]);
+  assert.ok(text.slice(700, 800).startsWith('59.00'));
+  assert.ok(text.slice(0, 800).endsWith('159.0'));
+  assert.ok(text.slice(700, 1500).endsWith('15'));
+  const windows = rag([textPage('p@x', text)], 'kettle').split('\n');
+  assert.deepEqual(windows, [text.slice(0, 794), text.slice(706, 1497), text.slice(1400)]);
+  for (const w of windows) {
+    assert.ok(!w.startsWith('59.00') && !w.endsWith('159.0') && !w.endsWith('15'), w);
+    assert.ok(!w.startsWith(' ') && !w.endsWith(' '), w);
+  }
+});
+
+test('R: a window that already starts after a space keeps its nominal start', () => {
+  const text = spaced(2000, [[1505, 'zipper']]); // only in the window at 1400
+  assert.equal(text[1399], ' ');
+  assert.equal(rag([textPage('p@x', text)], 'zipper'), text.slice(1400));
+});
+
+test('R: a 2,000-char run of non-space chars keeps its nominal windows', () => {
+  const text = filler(2000, [[790, 'omega']]);
+  assert.equal(rag([textPage('p@x', text)], 'omega'), `${text.slice(0, 800)}\n${text.slice(700, 1500)}`);
+});
+
+test('R: question template words are not terms; window words are not filtered', () => {
+  const pages = [textPage('a@x', 'the lowest price in stock at this shop, GTIN shown'), textPage('b@x', 'Brewline price')];
+  assert.equal(rag([pages[0]!], 'Which shop sells Brewline Kettle for the lowest price? What is the GTIN?'), '');
+  assert.equal(rag(pages, 'What is the price of Brewline Kettle at Shop?'), 'Brewline price');
+});
+
+test('R: repeated question words count once', () => {
+  const pages = [textPage('a@x', 'kettle'), textPage('b@x', 'steel brew')];
+  assert.equal(rag(pages, 'kettle kettle steel brew'), 'steel brew\nkettle');
+});
+
+test('R: terms are lowercased, not uppercased', () => {
+  const pages = [textPage('a@x', 'Straße')];
+  assert.equal(rag(pages, 'strasse'), '');
+  assert.equal(rag(pages, 'STRAßE'), 'Straße');
+});
+
+test('R: identical windows from different pages are both kept', () => {
+  assert.equal(rag([textPage('b@x', 'kettle'), textPage('a@x', 'kettle')], 'kettle'), 'kettle\nkettle');
+});
+
+const GTIN_2 = '4006381333948';
+const TWO_PRODUCTS: Page = {
+  ...kettle('a.example', '59.99'),
+  id: 'two@a.example',
+  html: `<html><head><script type="application/ld+json">[${ld('a.example', '59.99')},${
+    ld('a.example', '19.50').replace(GTIN, GTIN_2).replace('Brewline Kettle', 'Brewline Mug').replace('sku-a', 'sku-m')
+  }]</script></head><body><p>Two products</p></body></html>`,
+};
+
+test('D: every graph of a page is merged', () => {
+  const answer = armOf('D').prepare([TWO_PRODUCTS]);
+  const mug = JSON.parse(answer(task({ graphId: `product:gtin:0${GTIN_2}` })));
+  assert.equal(mug['@id'], `product:gtin:0${GTIN_2}`);
+  assert.equal(mug.name, 'Brewline Mug');
+  assert.equal(JSON.parse(answer(task()))['@id'], GRAPH_ID);
+});
+
+test('P: every record of a page is kept', () => {
+  const file = JSON.parse(ask('P', [TWO_PRODUCTS], task({ pageIds: [TWO_PRODUCTS.id] })));
+  assert.deepEqual(file.map((r: { name: string }) => r.name), ['Brewline Kettle', 'Brewline Mug']);
+});
+
 test('D: one page gives that product with its one offer', () => {
   const product = JSON.parse(ask('D', [A], task()));
   assert.equal(product['@id'], GRAPH_ID);
