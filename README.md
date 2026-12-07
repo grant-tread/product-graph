@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.svg" alt="product-graph: shop pages flow through offers into one canonical product with gtin, mpn and sku aliases, stored in SQLite and served through MCP tools" width="100%">
+</p>
+
 # product-graph
 
 Offline pipeline: a saved product page (`.html`) or JSON file (`.json`) becomes a normalized
