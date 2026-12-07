@@ -1,5 +1,7 @@
 import type { GraphReader } from '../types.ts';
 import { getProduct, searchProducts, priceHistory } from '../query.ts';
+import { compareOffers } from '../compare.ts';
+import { ValidationError } from '../validate.ts';
 
 export const SUPPORTED_PROTOCOL_VERSIONS: readonly string[] = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 export const MAX_LINE_BYTES = 1_000_000;
@@ -12,7 +14,7 @@ const idProp = { type: 'string', minLength: 1, maxLength: 500 };
 const TOOLS = [
   {
     name: 'get_product',
-    description: 'Get one product (schema.org JSON) with its latest offer per seller.',
+    description: "Get one product (schema.org JSON) with its latest offer per seller. Any known id resolves; '@id' in the result is the canonical id.",
     inputSchema: { type: 'object', properties: { productId: idProp }, required: ['productId'], additionalProperties: false },
     annotations: ANNOTATIONS,
   },
@@ -33,6 +35,13 @@ const TOOLS = [
   {
     name: 'price_history',
     description: 'Every observed price for a product, oldest first.',
+    inputSchema: { type: 'object', properties: { productId: idProp }, required: ['productId'], additionalProperties: false },
+    annotations: ANNOTATIONS,
+  },
+  {
+    name: 'compare_offers',
+    description:
+      'Compare offers for a product across shops: the latest offer per shop, cheapest first inside each currency. Currencies are never converted. capturedAt shows how old each price is.',
     inputSchema: { type: 'object', properties: { productId: idProp }, required: ['productId'], additionalProperties: false },
     annotations: ANNOTATIONS,
   },
@@ -82,6 +91,10 @@ function callTool(reader: GraphReader, name: string, rawArgs: unknown): object {
     const p = getProduct(reader, productId);
     return p === null ? notFound() : textResult(JSON.stringify(p));
   }
+  if (name === 'compare_offers') {
+    const c = compareOffers(reader, productId);
+    return c === null ? notFound() : textResult(JSON.stringify(c));
+  }
   // price_history: an unknown product is an error, not an empty list
   if (getProduct(reader, productId) === null) return notFound();
   return textResult(JSON.stringify(priceHistory(reader, productId)));
@@ -104,8 +117,8 @@ export function handleMessage(reader: GraphReader, msg: unknown): object | null 
         return ok(id, {
           protocolVersion,
           capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: 'product-graph', version: '0.3.0' },
-          instructions: 'Read-only product graph; product ids come from search_products.',
+          serverInfo: { name: 'product-graph', version: '0.5.0' },
+          instructions: 'Read-only product graph; product ids come from search_products; compare_offers lists shop prices.',
         });
       }
       case 'ping':
@@ -120,7 +133,8 @@ export function handleMessage(reader: GraphReader, msg: unknown): object | null 
         try {
           return ok(id, callTool(reader, name, params.arguments));
         } catch (e) {
-          return ok(id, toolError((e as Error)?.message ?? String(e)));
+          // only validation messages are safe to show; anything else may leak SQL or internals
+          return ok(id, toolError(e instanceof ValidationError ? e.message : 'internal error'));
         }
       }
       default:

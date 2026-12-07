@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { captureToGraphs } from '../src/pipeline.ts';
 import { openStore } from '../src/store/sqlite.ts';
-import { handleMessage, serveStdio, SUPPORTED_PROTOCOL_VERSIONS } from '../src/mcp/server.ts';
+import { ValidationError } from '../src/validate.ts';
+import { handleMessage,serveStdio, SUPPORTED_PROTOCOL_VERSIONS } from '../src/mcp/server.ts';
 
 const LAMP = 'product:gtin:04006381333931';
 const ROOT = new URL('..', import.meta.url);
@@ -44,7 +45,7 @@ test('initialize negotiates protocol version', () => {
 test('ping and tools/list', () => {
   assert.deepEqual(rpc({ jsonrpc: '2.0', id: 'a', method: 'ping' }), { jsonrpc: '2.0', id: 'a', result: {} });
   const { tools } = rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).result;
-  assert.deepEqual(tools.map((t: any) => t.name), ['get_product', 'search_products', 'price_history']);
+  assert.deepEqual(tools.map((t: any) => t.name), ['get_product', 'search_products', 'price_history', 'compare_offers']);
   for (const t of tools) {
     assert.equal(t.inputSchema.additionalProperties, false);
     assert.deepEqual(t.annotations, { readOnlyHint: true, openWorldHint: false });
@@ -94,7 +95,7 @@ test('tool errors are isError results, one line', () => {
 });
 
 test('thrown errors become isError results', () => {
-  const boom = { ...store, getNode: () => { throw new Error('disk\nfail'); } };
+  const boom = { ...store, getNode: () => { throw new ValidationError('disk\nfail'); } };
   const r = handleMessage(boom, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_product', arguments: { productId: 'x' } } }) as any;
   assert.equal(r.result.isError, true);
   assert.equal(r.result.content[0].text, 'disk fail');
