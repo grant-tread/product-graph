@@ -9,11 +9,11 @@ const node = (id: string, type: NodeType, props: StoredNode['props']): StoredNod
 const edge = (from: string, type: EdgeType, to: string): GraphEdge => ({ id: `${from}|${type}|${to}`, type, from, to });
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-function fixture(n: number) {
+function fixture(n: number, prefix = 'product:gtin:') {
   const nodes: StoredNode[] = [];
   const edges: GraphEdge[] = [];
   for (let i = 0; i < n; i++) {
-    const id = `product:gtin:${String(i).padStart(3, '0')}`;
+    const id = `${prefix}${String(i).padStart(4, '0')}`;
     nodes.push(node(id, 'Product', { name: `Lamp ${i}` }));
     nodes.push(node(`offer:${i}`, 'Offer', { price: '1.00', priceCurrency: 'USD', observedAt: T }));
     edges.push(edge(id, 'offers', `offer:${i}`));
@@ -21,8 +21,15 @@ function fixture(n: number) {
   return { nodes, edges };
 }
 
-function counting(n: number, opts: { links?: boolean; fail?: boolean } = {}) {
-  const { nodes, edges } = fixture(n);
+function counting(n: number, opts: { links?: boolean; fail?: boolean; prefix?: string } = {}) {
+  const { nodes, edges } = fixture(n, opts.prefix);
+  const byId = new Map(nodes.map((x) => [x.id, x]));
+  const from = new Map<string, GraphEdge[]>();
+  const to = new Map<string, GraphEdge[]>();
+  for (const e of edges) {
+    from.set(e.from, [...(from.get(e.from) ?? []), e]);
+    to.set(e.to, [...(to.get(e.to) ?? []), e]);
+  }
   const calls = { n: 0 };
   const hit = <A extends unknown[], R>(f: (...a: A) => R) => (...a: A): R => {
     calls.n += 1;
@@ -30,12 +37,12 @@ function counting(n: number, opts: { links?: boolean; fail?: boolean } = {}) {
     return f(...a);
   };
   const r: GraphReader = {
-    getNode: hit((id: string) => nodes.find((x) => x.id === id) ?? null),
+    getNode: hit((id: string) => byId.get(id) ?? null),
     findNodes: hit((q: FindQuery) =>
       nodes.filter((x) => x.type === q.type && String(x.props.name ?? '').includes(q.text ?? ''))
         .sort((a, b) => cmp(a.id, b.id)).slice(0, q.limit ?? 20)),
-    edgesFrom: hit((id: string, t?: EdgeType) => edges.filter((e) => e.from === id && (!t || e.type === t))),
-    edgesTo: hit((id: string, t?: EdgeType) => edges.filter((e) => e.to === id && (!t || e.type === t))),
+    edgesFrom: hit((id: string, t?: EdgeType) => (from.get(id) ?? []).filter((e) => !t || e.type === t)),
+    edgesTo: hit((id: string, t?: EdgeType) => (to.get(id) ?? []).filter((e) => !t || e.type === t)),
     stats: hit(() => ({ nodes: nodes.length, edges: edges.length })),
     ...(opts.links && {
       linksFrom: hit((_id: string, _n: number) => [] as readonly string[]),
@@ -97,4 +104,37 @@ test('default budget on a small graph is not truncated', () => {
   const { r } = counting(5);
   assert.equal(MAX_SEARCH_READS, 20_000);
   assert.equal(searchProductsWithin(r, 'Lamp').truncated, false);
+});
+
+const MPN = 'product:mpn:acme:';
+
+test('reader without link methods handles an mpn id', () => {
+  const { r } = counting(1, { prefix: MPN });
+  const res = searchProductsWithin(r, 'Lamp', 5, 1000);
+  assert.equal(res.products.length, 1);
+  assert.equal(res.truncated, false);
+});
+
+test('link calls are counted against the budget', () => {
+  const { r, calls } = counting(100, { links: true, prefix: MPN });
+  const res = searchProductsWithin(r, 'Lamp', 100, 500);
+  assert.ok(calls.n <= 500);
+  assert.equal(res.truncated, true);
+});
+
+test('searchProducts is unbudgeted and the default budget is 20_000', () => {
+  const n = 3000;
+  const { r, calls } = counting(n);
+  assert.equal(MAX_SEARCH_READS, 20_000);
+  assert.equal(searchProducts(r, 'Lamp', n).length, n);
+  assert.ok(calls.n > MAX_SEARCH_READS);
+  const res = searchProductsWithin(r, 'Lamp', n);
+  assert.equal(res.truncated, true);
+  assert.ok(res.products.length < n);
+});
+
+test('default limit is 20', () => {
+  const { r } = counting(25);
+  assert.equal(searchProductsWithin(r, 'Lamp').products.length, 20);
+  assert.equal(searchProducts(r, 'Lamp').length, 20);
 });
