@@ -1,6 +1,25 @@
-<p align="center">
-  <img src="assets/banner.svg" alt="product-graph: shop pages flow through offers into one canonical product with gtin, mpn and sku aliases, stored in SQLite and served through MCP tools" width="100%">
-</p>
+```text
+  ██████╗ ██████╗  ██████╗ ██████╗ ██╗   ██╗ ██████╗████████╗
+  ██╔══██╗██╔══██╗██╔═══██╗██╔══██╗██║   ██║██╔════╝╚══██╔══╝
+  ██████╔╝██████╔╝██║   ██║██║  ██║██║   ██║██║        ██║
+  ██╔═══╝ ██╔══██╗██║   ██║██║  ██║██║   ██║██║        ██║
+  ██║     ██║  ██║╚██████╔╝██████╔╝╚██████╔╝╚██████╗   ██║
+  ╚═╝     ╚═╝  ╚═╝ ╚═════╝ ╚═════╝  ╚═════╝  ╚═════╝   ╚═╝
+   ██████╗ ██████╗  █████╗ ██████╗ ██╗  ██╗
+  ██╔════╝ ██╔══██╗██╔══██╗██╔══██╗██║  ██║
+  ██║  ███╗██████╔╝███████║██████╔╝███████║
+  ██║   ██║██╔══██╗██╔══██║██╔═══╝ ██╔══██║
+  ╚██████╔╝██║  ██║██║  ██║██║     ██║  ██║
+   ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝╚═╝     ╚═╝  ╚═╝
+
+  many shops, one schema.org product graph. zero dependencies.
+
+  shop-a.html ──┐
+  shop-b.html ──┼──> capture ──> merge ──> sqlite ──> mcp ──┬── search_products
+  shop-c.html ──┘                                           ├── get_product
+                                                            ├── compare_offers
+                                                            └── price_history
+```
 
 # product-graph
 
