@@ -1,9 +1,10 @@
 import { parseArgs } from 'node:util';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { captureToGraphs } from './pipeline.ts';
 import { captureLive, firecrawlConfigFromEnv } from './capture/firecrawl.ts';
 import { saveLocalGraph, loadLocalGraph } from './graph/file.ts';
+import { serveStdio } from './mcp/server.ts';
 import { openStore } from './store/sqlite.ts';
 import { getProduct, searchProducts, priceHistory } from './query.ts';
 import type { CaptureInput } from './types.ts';
@@ -16,7 +17,9 @@ const USAGE = `usage:
   merge <graph.json>... [--db <path>]
   get <productId> [--db <path>]
   search <text> [--db <path>]
-  history <productId> [--db <path>]`;
+  history <productId> [--db <path>]
+  mcp [--db <path>]`;
+const MCP_DONE = Symbol('mcp-done'); // run() result meaning "stdout already used by the server"
 
 const CONTENT_TYPES: Record<string, CaptureInput['contentType']> = {
   '.html': 'text/html',
@@ -75,6 +78,13 @@ export function run(argv: readonly string[]): unknown {
     const out = values.out ?? 'data/graphs';
     return captureLive(args[0]!, firecrawlConfigFromEnv()).then((input) => writeGraphs(input, out));
   }
+  if (cmd === 'mcp') {
+    if (args.length !== 0) throw new UsageError('mcp: takes no arguments');
+    const path = values.db ?? process.env.PRODUCT_GRAPH_DB ?? 'data/products.db';
+    if (!existsSync(path)) throw new Error(`mcp: database not found: ${path}`);
+    const store = openStore(path, { readOnly: true });
+    return serveStdio(store, process.stdin, process.stdout).finally(() => store.close()).then(() => MCP_DONE);
+  }
   if (cmd === 'merge' || cmd === 'get' || cmd === 'search' || cmd === 'history') {
     if (cmd === 'merge' ? args.length < 1 : args.length !== 1) {
       throw new UsageError(`${cmd}: wrong number of arguments`);
@@ -94,7 +104,8 @@ export function run(argv: readonly string[]): unknown {
 
 if (import.meta.main) {
   try {
-    console.log(JSON.stringify(await run(process.argv.slice(2)), null, 2));
+    const result = await run(process.argv.slice(2));
+    if (result !== MCP_DONE) console.log(JSON.stringify(result, null, 2));
   } catch (e) {
     const usage = e instanceof UsageError;
     console.error(`error: ${(e as Error).message}${usage ? `\n${USAGE}` : ''}`);

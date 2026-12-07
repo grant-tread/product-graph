@@ -12,6 +12,7 @@ node src/cli.ts merge <graph.json>... [--db <path>]
 node src/cli.ts get <productId> [--db <path>]
 node src/cli.ts search <text> [--db <path>]
 node src/cli.ts history <productId> [--db <path>]
+node src/cli.ts mcp [--db <path>]
 ```
 
 - `capture` writes one `<capture hash>.graph.json` per product (default `--out data/graphs`,
@@ -48,6 +49,23 @@ The Firecrawl stack must already be running; if it is not, the command exits 1 w
 | `FIRECRAWL_API_URL` | `http://127.0.0.1:3002` | http(s) base URL of the server |
 | `FIRECRAWL_API_KEY` | unset | sent as a Bearer token only when set (self-host needs none) |
 | `FIRECRAWL_TIMEOUT_MS` | `60000` | scrape timeout; the request aborts 5 s later |
+
+## MCP server
+
+`mcp` serves the graph to an agent over stdio (newline-delimited JSON-RPC). It opens the
+database read-only, so nothing a client sends can change it, and it never creates the file.
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `get_product` | `productId` | schema.org Product with the latest offer per seller; error if unknown |
+| `search_products` | `query`, `limit?` (1-100, default 20) | array of schema.org Products |
+| `price_history` | `productId` | oldest-first array of price observations; error if unknown |
+
+```sh
+claude mcp add product-graph -- node /abs/path/src/cli.ts mcp --db /abs/path/data/products.db
+```
+
+Use absolute paths: MCP clients start the server from another directory.
 
 ## Risks and open questions
 
