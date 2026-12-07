@@ -1,26 +1,20 @@
 import type { CaptureInput, Extractor, OfferRecord, ProductRecord } from '../types.ts';
 import { validateProductRecord } from '../validate.ts';
+import {
+  absUrl, availabilityOf, categoryOf, clipDescription, currencyOf, gtinFrom, isObj, own, priceOf, str,
+} from './normalize.ts';
+import type { Obj } from './normalize.ts';
 
-// shortcut: AggregateOffer, HTML entity decoding and microdata are not handled; add when a real page needs them.
-
-type Obj = { readonly [key: string]: unknown };
+// shortcut: JSON-LD strings are not entity-decoded (JSON-LD is not HTML text); decode if a real page needs it.
 
 const SCRIPT_OPEN_RE = /<script(?=[\s>/])/gi;
 const SCRIPT_CLOSE_RE = /<\/script/gi;
 const LD_TYPE_RE = /\stype\s*=\s*(?:"application\/ld\+json"|'application\/ld\+json'|application\/ld\+json(?![^\s>/]))/i;
 const MAX_TAG_LENGTH = 1000;
 const MAX_DEPTH = 64;
+const MAX_VARIANTS = 100;
+const MAX_PRODUCTS = 50;
 const GTIN_KEYS = ['gtin', 'gtin14', 'gtin13', 'gtin12', 'gtin8'] as const;
-const MAX_DESCRIPTION = 2000;
-
-const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
-const own = (o: Obj, k: string): unknown => (Object.hasOwn(o, k) ? o[k] : undefined);
-
-function str(v: unknown): string | null {
-  if (typeof v !== 'string') return null;
-  const t = v.trim();
-  return t === '' ? null : t;
-}
 
 function nameOf(v: unknown): string | null {
   return isObj(v) ? str(own(v, 'name')) : str(v);
@@ -31,31 +25,13 @@ function hasType(o: Obj, type: string): boolean {
   return t === type || (Array.isArray(t) && t.includes(type));
 }
 
-function absUrl(v: unknown, base: string): string | null {
-  const s = str(v);
-  if (s === null) return null;
-  try {
-    const u = new URL(s, base);
-    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
-  } catch {
-    return null;
-  }
-}
-
 function gtinOf(p: Obj): string | null {
   for (const k of GTIN_KEYS) {
     const raw = own(p, k);
     if (raw === undefined || raw === null) continue;
-    const digits = String(raw).replace(/\D/g, '');
-    return [8, 12, 13, 14].includes(digits.length) ? digits.padStart(14, '0') : null;
+    return gtinFrom(raw);
   }
   return null;
-}
-
-function categoryOf(v: unknown): readonly string[] {
-  if (typeof v === 'string') return v.split('>').map((s) => s.trim()).filter((s) => s !== '');
-  if (Array.isArray(v)) return v.map(str).filter((s): s is string => s !== null);
-  return [];
 }
 
 function imagesOf(v: unknown, base: string): readonly string[] {
@@ -66,59 +42,87 @@ function imagesOf(v: unknown, base: string): readonly string[] {
   return [...new Set(urls)];
 }
 
-function priceOf(v: unknown): string | null {
-  let s: string | null = null;
-  if (typeof v === 'number' && Number.isFinite(v)) s = String(v);
-  else if (typeof v === 'string') {
-    const t = v.trim();
-    s = /^\d{1,3}(,\d{3})*(\.\d+)?$/.test(t) ? t.replace(/,/g, '') : t;
-  }
-  return s !== null && /^\d+(\.\d+)?$/.test(s) ? s : null;
-}
-
-function offerOf(o: Obj, base: string): OfferRecord | null {
-  const price = priceOf(own(o, 'price'));
-  const cur = own(o, 'priceCurrency');
-  if (price === null || typeof cur !== 'string' || !/^[A-Z]{3}$/.test(cur)) return null;
-  const avail = str(own(o, 'availability'));
+function offerOf(o: Obj, base: string, aggregate: boolean): OfferRecord | null {
+  const price = (aggregate ? priceOf(own(o, 'lowPrice')) : null) ?? priceOf(own(o, 'price'));
+  const rawCur = str(own(o, 'priceCurrency'));
+  const cur = currencyOf(rawCur);
+  // Existing behaviour: a lowercase currency is rejected, not repaired.
+  if (price === null || cur === null || cur !== rawCur) return null;
   return {
     price,
     priceCurrency: cur,
-    availability: avail === null ? null : avail.slice(avail.lastIndexOf('/') + 1) || null,
+    availability: availabilityOf(own(o, 'availability')),
     seller: nameOf(own(o, 'seller')),
     url: absUrl(own(o, 'url'), base),
   };
 }
 
-function offersOf(v: unknown, base: string): readonly OfferRecord[] {
+function offersOf(v: unknown, base: string, nested = false): readonly OfferRecord[] {
   const items = Array.isArray(v) ? v : [v];
-  return items
-    .filter((i): i is Obj => isObj(i) && hasType(i, 'Offer'))
-    .map((i) => offerOf(i, base))
-    .filter((o): o is OfferRecord => o !== null);
+  const out: OfferRecord[] = [];
+  for (const i of items) {
+    if (!isObj(i)) continue;
+    if (hasType(i, 'Offer')) {
+      const r = offerOf(i, base, false);
+      if (r !== null) out.push(r);
+    } else if (!nested && hasType(i, 'AggregateOffer')) {
+      const inner = own(i, 'offers');
+      if (isObj(inner) || Array.isArray(inner)) out.push(...offersOf(inner, base, true));
+      else {
+        const r = offerOf(i, base, true);
+        if (r !== null) out.push(r);
+      }
+    }
+  }
+  return out;
 }
 
-function productOf(p: Obj, input: CaptureInput): ProductRecord | null {
-  const name = str(own(p, 'name'));
+interface Shared {
+  readonly name: string | null;
+  readonly description: string | null;
+  readonly brand: string | null;
+  readonly category: readonly string[];
+  readonly images: readonly string[];
+}
+
+function sharedOf(p: Obj, base: string): Shared {
+  return {
+    name: str(own(p, 'name')),
+    description: clipDescription(str(own(p, 'description'))),
+    brand: nameOf(own(p, 'brand')),
+    category: categoryOf(own(p, 'category')),
+    images: imagesOf(own(p, 'image'), base),
+  };
+}
+
+function productOf(p: Obj, input: CaptureInput, group: Obj | null): ProductRecord | null {
+  const own_ = sharedOf(p, input.url);
+  const g = group === null ? null : sharedOf(group, input.url);
+  const name = own_.name ?? g?.name ?? null;
   if (name === null) return null;
-  const desc = str(own(p, 'description'));
   return {
     name,
-    description: desc === null ? null : desc.slice(0, MAX_DESCRIPTION),
+    description: own_.description ?? g?.description ?? null,
     sku: str(own(p, 'sku')),
     gtin: gtinOf(p),
     mpn: str(own(p, 'mpn')),
-    brand: nameOf(own(p, 'brand')),
-    category: categoryOf(own(p, 'category')),
-    images: imagesOf(own(p, 'image'), input.url),
+    brand: own_.brand ?? g?.brand ?? null,
+    category: own_.category.length > 0 ? own_.category : (g?.category ?? []),
+    images: own_.images.length > 0 ? own_.images : (g?.images ?? []),
     offers: offersOf(own(p, 'offers'), input.url),
     source: { url: input.url, capturedAt: input.capturedAt, extractor: 'jsonld' },
   };
 }
 
+interface Found {
+  readonly nodes: readonly Obj[]; // Product and ProductGroup nodes, document order
+  readonly ids: ReadonlyMap<string, Obj>;
+}
+
 // Iterative walk (hostile nesting must not overflow the stack); nodes deeper than MAX_DEPTH are skipped.
-function findProducts(root: unknown): readonly Obj[] {
-  const found: Obj[] = [];
+function findNodes(root: unknown): Found {
+  const nodes: Obj[] = [];
+  const ids = new Map<string, Obj>();
   const stack: Array<readonly [unknown, number]> = [[root, 0]];
   for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
     const [node, depth] = top;
@@ -126,11 +130,58 @@ function findProducts(root: unknown): readonly Obj[] {
     if (Array.isArray(node)) {
       for (let i = node.length - 1; i >= 0; i--) stack.push([node[i], depth + 1]);
     } else if (isObj(node)) {
-      if (hasType(node, 'Product')) found.push(node);
+      const id = own(node, '@id');
+      if (typeof id === 'string' && !ids.has(id)) ids.set(id, node);
+      if (hasType(node, 'Product') || hasType(node, 'ProductGroup')) nodes.push(node);
       stack.push([own(node, '@graph'), depth + 1]);
     }
   }
-  return found;
+  return { nodes, ids };
+}
+
+function resolve(v: unknown, ids: ReadonlyMap<string, Obj>): Obj | null {
+  if (!isObj(v)) return null;
+  const id = own(v, '@id');
+  if (typeof id === 'string' && !hasType(v, 'Product') && !hasType(v, 'ProductGroup')) return ids.get(id) ?? null;
+  return v;
+}
+
+const isGroup = (o: Obj): boolean => hasType(o, 'ProductGroup');
+const isPlainProduct = (o: Obj): boolean => hasType(o, 'Product') && !isGroup(o);
+
+function variantsOf(group: Obj, ids: ReadonlyMap<string, Obj>): readonly Obj[] {
+  const raw = own(group, 'hasVariant');
+  const items = (Array.isArray(raw) ? raw : [raw]).slice(0, MAX_VARIANTS);
+  return items.map((i) => resolve(i, ids)).filter((o): o is Obj => o !== null && isPlainProduct(o));
+}
+
+function productsIn(doc: unknown, input: CaptureInput, limit: number): readonly ProductRecord[] {
+  const { nodes, ids } = findNodes(doc);
+  const groupOf = new Map<Obj, Obj>(); // variant -> first group that lists it
+  for (const n of nodes) {
+    if (!isGroup(n)) continue;
+    for (const v of variantsOf(n, ids)) if (!groupOf.has(v)) groupOf.set(v, n);
+  }
+  const done = new Set<Obj>();
+  const out: ProductRecord[] = [];
+  const emit = (p: Obj, group: Obj | null): void => {
+    if (done.has(p) || out.length >= limit) return;
+    done.add(p);
+    const r = productOf(p, input, group);
+    if (r !== null) out.push(r);
+  };
+  for (const n of nodes) {
+    if (out.length >= limit) break;
+    if (isGroup(n)) {
+      const vs = variantsOf(n, ids);
+      if (vs.length === 0) emit(n, null);
+      for (const v of vs) emit(v, groupOf.get(v) ?? n);
+    } else {
+      const parent = groupOf.get(n) ?? resolve(own(n, 'isVariantOf'), ids);
+      emit(n, parent !== null && isGroup(parent) ? parent : null);
+    }
+  }
+  return out;
 }
 
 function parseJson(text: string): unknown {
@@ -172,10 +223,11 @@ function documents(input: CaptureInput): readonly unknown[] {
 export const jsonLdExtractor: Extractor = {
   name: 'jsonld',
   extract(input) {
-    return documents(input)
-      .flatMap(findProducts)
-      .map((p) => productOf(p, input))
-      .filter((r): r is ProductRecord => r !== null)
-      .map(validateProductRecord);
+    const out: ProductRecord[] = [];
+    for (const doc of documents(input)) {
+      if (out.length >= MAX_PRODUCTS) break;
+      out.push(...productsIn(doc, input, MAX_PRODUCTS - out.length));
+    }
+    return out.map(validateProductRecord);
   },
 };

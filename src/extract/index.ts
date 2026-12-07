@@ -1,8 +1,10 @@
 import type { CaptureInput, Extractor, ProductRecord } from '../types.ts';
 import { validateCaptureInput } from '../validate.ts';
 import { jsonLdExtractor } from './jsonld.ts';
+import { microdataExtractor } from './microdata.ts';
+import { openGraphExtractor } from './opengraph.ts';
 
-export const defaultExtractors: readonly Extractor[] = [jsonLdExtractor];
+export const defaultExtractors: readonly Extractor[] = [jsonLdExtractor, microdataExtractor, openGraphExtractor];
 
 /** Validates input, runs extractors in order, returns the first non-empty result ([] if none). */
 export function extractProducts(
