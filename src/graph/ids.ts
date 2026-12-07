@@ -25,7 +25,7 @@ export function canonicalUrl(url: string): string {
 export function productId(record: ProductRecord): string {
   const canonical = canonicalUrl(record.source.url);
   if (record.gtin) return `product:gtin:${record.gtin}`;
-  if (record.brand && record.mpn) return `product:mpn:${slug(record.brand)}:${slug(record.mpn)}`;
+  if (record.brand && record.mpn && !isJunkMpn(record.mpn)) return `product:mpn:${slug(record.brand)}:${slug(record.mpn)}`;
   if (record.sku) return `product:sku:${new URL(canonical).hostname}:${slug(record.sku)}`;
   return `product:url:${hash16(canonical)}`;
 }
@@ -42,7 +42,6 @@ export function isJunkMpn(mpn: string): boolean {
 export function identityLinks(record: ProductRecord): readonly ProductLink[] {
   const target = productId(record);
   const m = record.brand && record.mpn && !isJunkMpn(record.mpn) ? `product:mpn:${slug(record.brand)}:${slug(record.mpn)}` : null;
-  if (!record.gtin && record.brand && record.mpn && m === null) return []; // primary is the junk m id
   const s = record.sku ? `product:sku:${new URL(canonicalUrl(record.source.url)).hostname}:${slug(record.sku)}` : null;
   return [m, s].flatMap((alias) => (alias !== null && alias !== target ? [{ alias, target }] : []));
 }
