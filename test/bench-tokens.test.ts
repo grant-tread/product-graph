@@ -132,7 +132,7 @@ test('jsonLdText: an unclosed script ends the scan and its body is not included'
 });
 
 for (const unit of ['<a x ', '<script x', '<script>x']) {
-  test(`linear time: 5 MB of ${JSON.stringify(unit)} runs under 1 s in both functions`, () => {
+  test(`linear time: 5 MB of ${JSON.stringify(unit)} is linear in both functions`, () => {
     const html = unit.repeat(Math.ceil(FIVE_MB / unit.length));
     const ms = cpuMs(() => {
       assert.equal(visibleText(html), '');
