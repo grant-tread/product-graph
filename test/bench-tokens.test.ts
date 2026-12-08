@@ -326,7 +326,60 @@ test('CURRENCY_CODES is the full ISO 4217 list the runtime knows', () => {
   assert.equal(priceIndex('GBP59.00', '59.00'), 3);
 });
 
-test('priceIndex: a space is not a decimal or thousands separator', () => {
+test('priceIndex: a space does not split or join plain numbers', () => {
   assert.equal(priceIndex('1 59', '59'), 2);
   assert.equal(priceIndex('59 1', '59'), 0);
+});
+
+test('priceIndex: European price formats are found at the first digit', () => {
+  const yes: [string, string][] = [
+    ['59,00 €', '59.00'], ['EUR59,00', '59.00'], ['59,9 €', '59.90'], ['Preis 59,00 €', '59'],
+    ['1.299,00 €', '1299.00'], ['1 299,00 €', '1299.00'], ['1.299 €', '1299'], ['1 299 €', '1299'],
+    ['12.345.678,90', '12345678.90'],
+  ];
+  for (const [t, p] of yes) assert.equal(priceIndex(t, p), t.search(/\d/), t);
+});
+
+test('priceIndex: European look-alikes that are not that price stay not found', () => {
+  const no: [string, string][] = [
+    ['59,000', '59.00'], ['1.299,000', '1299'], ['59,95 €', '59.00'], ['59,95 €', '95'], ['1.299,00 €', '1.299'], ['1 299,00 €', '299'],
+    ['A59,00', '59.00'], ['59,001', '59.00'], ['1.299,00 €', '1299.01'],
+  ];
+  for (const [t, p] of no) assert.equal(priceIndex(t, p), -1, t);
+});
+
+test('priceIndex: a letter after a European price is fine, as after 59.99USD', () => {
+  assert.equal(priceIndex('59,00a', '59.00'), 0);
+});
+
+test('priceIndex: the earlier of the plain and European hit wins', () => {
+  assert.equal(priceIndex('59,00 or 59.00', '59'), 0);
+  assert.equal(priceIndex('59.00 or 59,00', '59'), 0);
+});
+
+test('priceIndex: linear time on 2 MB of European prices', () => {
+  const text = '1.299,00 '.repeat(Math.ceil((2 * 1024 * 1024) / 9));
+  const start = performance.now();
+  assert.equal(priceIndex(text, '5.00'), -1);
+  assert.ok(performance.now() - start < MAX_MS);
+});
+
+test('priceIndex: linear time on 2 MB of digits', () => {
+  const start = performance.now();
+  assert.equal(priceIndex('1'.repeat(2 * 1024 * 1024), '5'), -1);
+  assert.ok(performance.now() - start < MAX_MS);
+});
+
+test('priceIndex: a rejected number does not swallow the price after it', () => {
+  assert.equal(priceIndex('EAN 4006381333931 129,00 €', '129'), 18);
+  assert.equal(priceIndex('Modelljahr 2024 129,00 €', '129'), 16);
+  assert.equal(priceIndex('Art. 12345 129,00 €', '129'), 11);
+});
+
+test('priceIndex: European boundary rows', () => {
+  assert.equal(priceIndex('1299,00 €', '1299'), 0);
+  assert.equal(priceIndex('1.299,9 €', '1299.90'), 0);
+  assert.equal(priceIndex('1234.567', '1234567'), -1);
+  assert.equal(priceIndex('1.29,00', '129'), -1);
+  assert.equal(priceIndex('1.2990,00', '12990'), -1);
 });
