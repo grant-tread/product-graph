@@ -148,7 +148,8 @@ function findNodes(root: unknown): Found {
       for (let i = node.length - 1; i >= 0; i--) stack.push([node[i], depth + 1]);
     } else if (isObj(node)) {
       const id = own(node, '@id');
-      if (typeof id === 'string' && !ids.has(id)) ids.set(id, node);
+      // An object whose only key is @id is a reference, not a node.
+      if (typeof id === 'string' && !ids.has(id) && Object.keys(node).length > 1) ids.set(id, node);
       if (hasType(node, 'Product') || hasType(node, 'ProductGroup')) nodes.push(node);
       stack.push([own(node, 'mainEntity'), depth + 1]);
       stack.push([own(node, '@graph'), depth + 1]);

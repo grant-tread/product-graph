@@ -370,6 +370,15 @@ test('Product under mainEntity is found', () => {
   assert.deepEqual(priced(run({ '@type': 'WebPage', mainEntity: prod({ offers: offer('5') }) })), ['5 USD']);
 });
 
+test('an @id-only mainEntity stub never shadows the full node (WebPage first or last)', () => {
+  const v1 = { '@type': 'Product', '@id': '#v1', name: 'V1', sku: 'S1', offers: offer('59.00') };
+  const group = { '@type': 'ProductGroup', '@id': '#g', name: 'G', hasVariant: [{ '@id': '#v1' }] };
+  const page = { '@type': 'WebPage', mainEntity: { '@id': '#v1' } };
+  for (const graph of [[page, group, v1], [group, v1, page]]) {
+    assert.deepEqual(run({ '@graph': graph }).map((x) => [x.name, x.offers.length]), [['V1', 1]]);
+  }
+});
+
 test('mainEntity depth limit: 64 levels found, 65 not', () => {
   const nest = (n: number): unknown => {
     let node: unknown = prod({});
