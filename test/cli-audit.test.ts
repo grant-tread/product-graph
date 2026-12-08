@@ -5,6 +5,7 @@ import { estTokens, visibleText } from '../src/bench/tokens.ts';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tempDir } from './temp-dir.ts';
+import { CHECKS } from '../src/bench/types.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const CLI = join(ROOT, 'src/cli.ts');
@@ -337,4 +338,152 @@ test('flags belong to their command', () => {
     assert.equal(r.status, 2, args.join(' '));
     assert.match(r.stderr, /only for/);
   }
+});
+
+// ---- T46b: pin the reason, key by key, guard by guard ----
+
+const withManifest = (manifest: unknown) => audit(setup({ 'a.html': PRODUCT }, manifest));
+const onlyEntry = (extra: object) => ({ pages: [entry('a.html', extra)] });
+
+test('manifest validation gives the specific message', () => {
+  const cases: Array<[string, unknown, RegExp]> = [
+    ['manifest not an object', [], /manifest must be an object with only the key "pages"/],
+    ['pages not an array', { pages: {} }, /manifest\.pages must be an array of 1-10000 entries/],
+    ['entry not an object', { pages: [5] }, /manifest\.pages\[0\] must be an object/],
+    ['entry is an array', { pages: [[]] }, /manifest\.pages\[0\] must be an object/],
+    ['unknown entry key', onlyEntry({ color: 'red' }), /manifest\.pages\[0\] has unknown key "color"/],
+    ['file empty', { pages: [entry('')] }, /manifest\.pages\[0\]\.file must be a non-empty string/],
+    ['file not a string', { pages: [entry(1 as unknown as string)] }, /manifest\.pages\[0\]\.file must be a non-empty string/],
+    ['file not html', { pages: [entry('a.txt')] }, /\.file must end in \.html/],
+    ['role invalid', onlyEntry({ role: 'boss' }), /\.role must be "own" or "competitor"/],
+    ['role missing', { pages: [{ file: 'a.html', url: 'https://shop.example.com/p/x' }] }, /\.role must be "own" or "competitor"/],
+    ['bad url', onlyEntry({ url: 'ftp://x/y' }), /^error: audit: manifest\.pages\[0\]: .*url/i],
+    ['capturedAt invalid', onlyEntry({ capturedAt: 'yesterday' }), /^error: audit: manifest\.pages\[0\]: .*capturedAt/],
+    ['no own page', { pages: [entry('a.html', { role: 'competitor' })] }, /manifest needs at least one page with role "own"/],
+    ['expected not an object', onlyEntry({ expected: 5 }), /manifest\.pages\[0\]\.expected must be an object/],
+    ['expected is an array', onlyEntry({ expected: [] }), /manifest\.pages\[0\]\.expected must be an object/],
+    ['expected is null', onlyEntry({ expected: null }), /manifest\.pages\[0\]\.expected must be an object/],
+    ['expected unknown key', onlyEntry({ expected: { colour: 'red' } }), /\.expected has unknown key "colour"/],
+    ['price bad', onlyEntry({ expected: { price: '1,5' } }), /\.expected\.price must be a decimal price/],
+    ['price number', onlyEntry({ expected: { price: 5 } }), /\.expected\.price must be a decimal price/],
+    ['variants 0', onlyEntry({ expected: { variants: 0 } }), /\.expected\.variants must be a positive integer/],
+    ['variants 1.5', onlyEntry({ expected: { variants: 1.5 } }), /\.expected\.variants must be a positive integer/],
+    ['variants string', onlyEntry({ expected: { variants: '2' } }), /\.expected\.variants must be a positive integer/],
+  ];
+  for (const [name, manifest, pattern] of cases) {
+    const r = withManifest(manifest);
+    rejects(r, pattern);
+    assert.equal(r.status, 2, name);
+  }
+});
+
+// Hardcoded on purpose: an independent copy catches a key dropped from src, which importing it would not.
+const EXPECTED_STRING_KEYS = ['name', 'brand', 'gtin', 'mpn', 'sku', 'priceCurrency', 'availability'];
+
+test('every expected string key: a value is accepted, empty and wrong types give 2, with that key', () => {
+  for (const k of EXPECTED_STRING_KEYS) {
+    assert.notEqual(withManifest(onlyEntry({ expected: { [k]: 'x' } })).status, 2, `${k} accepted`);
+    for (const bad of ['', 5, null, true]) {
+      rejects(withManifest(onlyEntry({ expected: { [k]: bad } })), new RegExp(`\\.expected\\.${k} must be a non-empty string`));
+    }
+  }
+  for (const [k, v] of [['price', '49.99'], ['variants', 1]] as const) {
+    assert.notEqual(withManifest(onlyEntry({ expected: { [k]: v } })).status, 2, `${k} accepted`);
+  }
+});
+
+test('every entry key is accepted; an extra key beside each is not', () => {
+  const full = entry('a.html', { capturedAt: '2026-01-01T00:00:00.000Z', expected: { name: 'Aurora Lamp' } });
+  assert.notEqual(withManifest({ pages: [full] }).status, 2);
+  rejects(withManifest({ pages: [{ ...full, extra: 1 }] }), /has unknown key "extra"/);
+  rejects(withManifest(onlyEntry({ expected: { price: '1', zzz: 1 } })), /unknown key "zzz"/);
+});
+
+test('an unknown key longer than 80 characters is quoted truncated', () => {
+  rejects(withManifest(onlyEntry({ ['k'.repeat(200)]: 1 })), /unknown key "k{80}\.\.\."/);
+});
+
+test('page-level failures give their messages', () => {
+  rejects(audit(setup({}, { pages: [entry('gone.html')] })), /page file not found: "gone\.html"/);
+  rejects(audit(setup({ 'a.html': PRODUCT }, { pages: [entry('a.html'), entry('./a.html')] })), /manifest lists the same page twice: "\.\/a\.html"/);
+  rejects(audit(join(tempDir('pg-audit-n-'), 'nope')), /directory not found/);
+  rejects(audit(setup({ 'a.html': PRODUCT }, null)), /manifest not found or unreadable/);
+  rejects(audit(setup({ 'a.html': PRODUCT }, '[]')), /manifest must be an object/);
+  rejects(audit(setup({ 'a.html': PRODUCT }, '{nope')), /manifest is not valid JSON/);
+  rejects(audit(setup({ 'a.html': PRODUCT }, { pages: [entry('a.html')] }), '--manifest', '/nonexistent-pg-manifest.json'), /manifest not found or unreadable/);
+});
+
+// Hardcoded on purpose: an independent copy catches a status dropped from src, which importing it would not.
+const STATUS_LIST = ['pass', 'warn', 'fail', 'skip', 'info'];
+
+test('baseline: each status is accepted; an unknown one gives 2 with the check message', () => {
+  const dir = good();
+  for (const s of STATUS_LIST) {
+    const r = audit(dir, '--baseline', baselineFor(dir, (b) => { b.pages[0].checks[0].status = s; }));
+    assert.notEqual(r.status, 2, `${s}: ${r.stderr}`);
+    const rs = audit(dir, '--baseline', baselineFor(dir, (b) => { b.site[0].status = s; }));
+    assert.notEqual(rs.status, 2, `site ${s}: ${rs.stderr}`);
+  }
+  rejects(audit(dir, '--baseline', baselineFor(dir, (b) => { b.pages[0].checks[0].status = 'great'; })), /baseline page checks has an invalid check/);
+  rejects(audit(dir, '--baseline', baselineFor(dir, (b) => { b.site[0].status = 'great'; })), /baseline site has an invalid check/);
+});
+
+test('baseline problems give their specific messages', () => {
+  const dir = good();
+  const cases: Array<[(b: any) => void, RegExp]> = [
+    [(b) => { b.version = 2; }, /baseline must have version 1 and a pages array/],
+    [(b) => { b.pages = {}; }, /baseline must have version 1 and a pages array/],
+    [(b) => { b.pages = [null]; }, /baseline page needs a string file/],
+    [(b) => { b.pages[0].file = 1; }, /baseline page needs a string file/],
+    [(b) => { b.pages[0].visibleTokens = '5'; }, /baseline page visibleTokens must be a non-negative integer/],
+    [(b) => { b.pages[0].visibleTokens = 1.5; }, /baseline page visibleTokens must be a non-negative integer/],
+    [(b) => { b.pages[0].visibleTokens = -1; }, /baseline page visibleTokens must be a non-negative integer/],
+    [(b) => { delete b.pages[0].visibleTokens; }, /baseline page visibleTokens must be a non-negative integer/],
+    [(b) => { b.pages[0].checks = [null]; }, /baseline page checks has an invalid check/],
+    [(b) => { b.pages[0].checks[0].id = 'made.up'; }, /baseline page checks has an invalid check/],
+    [(b) => { delete b.pages[0].checks; }, /baseline page checks must be an array of at most \d+ checks/],
+    [(b) => { b.pages[0].checks = Array(99).fill({ id: 'extract.found', status: 'pass' }); }, /baseline page checks must be an array of at most \d+ checks/],
+    [(b) => { b.site = null; }, /baseline site must be an array of at most \d+ checks/],
+    [(b) => { b.site = Array(99).fill({ id: 'site.identity', status: 'pass' }); }, /baseline site must be an array of at most \d+ checks/],
+    [(b) => { b.pages = Array(10_001).fill(b.pages[0]); }, /baseline has more than 10000 pages/],
+  ];
+  for (const [mutate, pattern] of cases) rejects(audit(dir, '--baseline', baselineFor(dir, mutate)), pattern);
+  assert.notEqual(audit(dir, '--baseline', baselineFor(dir, (b) => { b.pages[0].visibleTokens = 0; })).status, 2);
+  rejects(audit(dir, '--baseline', join(dir, 'missing.json')), /baseline not found or unreadable/);
+});
+
+test('baseline site list exactly as long as the checks is accepted, one longer is not', () => {
+  const dir = good();
+  const n = CHECKS.length;
+  const fill = (len: number) => (b: any) => { b.site = Array(len).fill({ id: 'site.identity', status: 'pass' }); };
+  assert.notEqual(audit(dir, '--baseline', baselineFor(dir, fill(n))).status, 2);
+  rejects(audit(dir, '--baseline', baselineFor(dir, fill(n + 1))), /at most/);
+});
+
+test('a failing competitor page alone never fails the run; own pages stay clean', () => {
+  const dir = setup({ 'a.html': PRODUCT, 'c.html': NO_PRODUCT }, { pages: [entry('a.html'), entry('c.html', { role: 'competitor' })] });
+  const run = audit(dir, '--format', 'json');
+  assert.equal(run.status, 0, run.stderr);
+  const j = JSON.parse(run.stdout);
+  assert.ok(j.pages[1].checks.some((c: any) => c.status === 'fail'), 'competitor has a failing check');
+  assert.ok(!j.site.some((c: any) => c.status === 'fail'), 'no site fail');
+  // Only own pages are scored (S3/S4): the own page passes every scored check, so weighted == total and the score is 100.
+  assert.equal(j.score, 100);
+  // A baseline equal to the current report: nothing may regress.
+  const same = audit(dir, '--format', 'json', '--baseline', baselineFor(dir, () => {}));
+  assert.equal(same.status, 0);
+  assert.deepEqual(JSON.parse(same.stdout).regressions, []);
+  // --min-score 100 passes only if the competitor's fail did not lower the score; without a minimum the score cannot fail the run.
+  assert.equal(audit(dir, '--min-score', '100').status, 0);
+});
+
+test('two own pages: one failing check fails the run even though the other passes', () => {
+  const dir = setup({ 'a.html': PRODUCT, 'b.html': NO_PRODUCT }, { pages: [entry('a.html'), entry('b.html', { url: 'https://shop.example.com/p/y' })] });
+  const j = JSON.parse(audit(dir, '--format', 'json').stdout);
+  assert.ok(!j.pages[0].checks.some((c: any) => c.status === 'fail'), 'first own page passes');
+  assert.ok(j.pages[1].checks.some((c: any) => c.status === 'fail'), 'second own page fails');
+  assert.ok(!j.site.some((c: any) => c.status === 'fail'), 'no site fail');
+  assert.deepEqual(j.regressions, []);
+  assert.ok(j.score > 1, `score ${j.score} stays above --min-score`);
+  assert.equal(audit(dir, '--min-score', '1').status, 1); // only the own-page fail can cause this
 });
