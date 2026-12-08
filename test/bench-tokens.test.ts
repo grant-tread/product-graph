@@ -325,3 +325,8 @@ test('CURRENCY_CODES is the full ISO 4217 list the runtime knows', () => {
   assert.deepEqual(CURRENCY_CODES, new Set(Intl.supportedValuesOf('currency')));
   assert.equal(priceIndex('GBP59.00', '59.00'), 3);
 });
+
+test('priceIndex: a space is not a decimal or thousands separator', () => {
+  assert.equal(priceIndex('1 59', '59'), 2);
+  assert.equal(priceIndex('59 1', '59'), 0);
+});
