@@ -179,12 +179,14 @@ test('page size: exactly 10 MiB accepted, 10 MiB + 1 rejected, even when a later
   assert.equal(auditIn(ok).status, 0);
   const big = setup({ 'a.html': PRODUCT, 'b.html': pad(10 * MIB + 1) }, { pages: [entry('a.html'), entry('b.html')] });
   rejects(auditIn(big), /larger than/);
+  assert.equal(errorLine(auditIn(big)), `error: audit: page is larger than ${10 * MIB} bytes: "b.html"`);
 });
 
 test('a directory named like a page, and a missing dir, exit 2', () => {
   const dir = setup({}, { pages: [entry('d.html')] });
   mkdirSync(join(dir, 'd.html'));
   rejects(auditIn(dir), /not a regular file/);
+  assert.equal(errorLine(auditIn(dir)), 'error: audit: page is not a regular file: "d.html"');
   rejects(auditIn(join(dir, 'nope')));
 });
 
