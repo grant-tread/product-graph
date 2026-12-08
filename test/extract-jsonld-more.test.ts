@@ -313,3 +313,87 @@ test('a variant with exactly one own image keeps it', () => {
   const r = run({ '@type': 'ProductGroup', name: 'G', image: '/g.jpg', hasVariant: [{ '@type': 'Product', name: 'V', image: '/v.jpg' }] });
   assert.deepEqual(r[0]!.images, ['https://shop.example.org/v.jpg']);
 });
+
+// ---- T52: full type URLs, priceSpecification, mainEntity ----
+const prod = (extra: Record<string, unknown>) => ({ '@type': 'Product', name: 'A', ...extra });
+const priced = (r: ReturnType<typeof run>) => r[0]!.offers.map((o) => `${o.price} ${o.priceCurrency}`);
+
+test('full schema.org type URLs match, as string or in an array', () => {
+  for (const [p, o] of [['http://schema.org/Product', 'https://schema.org/Offer'], [['Thing', 'https://schema.org/Product'], ['http://schema.org/Offer']]] as const) {
+    const r = run({ '@type': p, name: 'A', offers: { '@type': o, price: '59.00', priceCurrency: 'EUR' } });
+    assert.deepEqual(priced(r), ['59.00 EUR']);
+  }
+});
+
+test('schema: prefixed and look-alike types stay unmatched', () => {
+  assert.deepEqual(run({ '@type': 'schema:Product', name: 'A' }), []);
+  assert.deepEqual(run({ '@type': 'http://schema.org/Products', name: 'A' }), []);
+  assert.deepEqual(run({ '@type': 'ftp://schema.org/Product', name: 'A' }), []);
+});
+
+test('priceSpecification object or array supplies price and currency', () => {
+  const spec = { '@type': 'PriceSpecification', price: '59.00', priceCurrency: 'EUR' };
+  assert.deepEqual(priced(run(prod({ offers: { '@type': 'Offer', priceSpecification: spec } }))), ['59.00 EUR']);
+  assert.deepEqual(priced(run(prod({ offers: { '@type': 'Offer', priceSpecification: [spec] } }))), ['59.00 EUR']);
+});
+
+test('priceSpecification: offer currency wins, spec currency fills in', () => {
+  const spec = { price: '59.00', priceCurrency: 'EUR' };
+  assert.deepEqual(priced(run(prod({ offers: { '@type': 'Offer', priceCurrency: 'USD', priceSpecification: spec } }))), ['59.00 USD']);
+  assert.deepEqual(priced(run(prod({ offers: { '@type': 'Offer', priceCurrency: 'usd', priceSpecification: spec } }))), ['59.00 EUR']);
+  assert.deepEqual(run(prod({ offers: { '@type': 'Offer', priceSpecification: { price: '1', priceCurrency: 'eur' } } }))[0]!.offers, []);
+});
+
+test('priceSpecification array skips priceType entries, non-objects and bad prices', () => {
+  const specs = [{ priceType: 'https://schema.org/ListPrice', price: '99', priceCurrency: 'EUR' }, 'x', { price: 'abc', priceCurrency: 'EUR' }, { price: '59.00', priceCurrency: 'EUR' }];
+  assert.deepEqual(priced(run(prod({ offers: { '@type': 'Offer', priceSpecification: specs } }))), ['59.00 EUR']);
+});
+
+test('own price wins over priceSpecification', () => {
+  const o = { '@type': 'Offer', price: '2', priceCurrency: 'EUR', priceSpecification: { price: '1', priceCurrency: 'EUR' } };
+  assert.deepEqual(priced(run(prod({ offers: o }))), ['2 EUR']);
+});
+
+test('priceSpecification without a price gives no offer', () => {
+  const o = { '@type': 'Offer', priceCurrency: 'EUR', priceSpecification: { priceCurrency: 'EUR' } };
+  assert.deepEqual(run(prod({ offers: o }))[0]!.offers, []);
+});
+
+test('priceSpecification reads at most 10 entries', () => {
+  const filler = Array.from({ length: 9 }, () => ({ priceType: 'x', price: '9', priceCurrency: 'EUR' }));
+  const good = { price: '1', priceCurrency: 'EUR' };
+  assert.deepEqual(priced(run(prod({ offers: { '@type': 'Offer', priceSpecification: [...filler, good] } }))), ['1 EUR']);
+  assert.deepEqual(run(prod({ offers: { '@type': 'Offer', priceSpecification: [...filler, filler[0], good] } }))[0]!.offers, []);
+});
+
+test('Product under mainEntity is found', () => {
+  assert.deepEqual(priced(run({ '@type': 'WebPage', mainEntity: prod({ offers: offer('5') }) })), ['5 USD']);
+});
+
+const stubs = [{ '@id': '#v1' }, { '@id': '#v1', '@type': 'Product' }, { '@id': '#v1', '@context': 'https://schema.org' }];
+for (const stub of stubs) {
+  test(`a mainEntity reference stub ${JSON.stringify(stub)} never shadows the full node (WebPage first or last)`, () => {
+    const v1 = { '@type': 'Product', '@id': '#v1', name: 'V1', sku: 'S1', offers: offer('59.00') };
+    const group = { '@type': 'ProductGroup', '@id': '#g', name: 'G', brand: 'Acme', hasVariant: [{ '@id': '#v1' }] };
+    const page = { '@type': 'WebPage', mainEntity: stub };
+    // The variant inherits the group's brand and the group is not emitted on its own.
+    for (const graph of [[page, group, v1], [group, v1, page]]) {
+      assert.deepEqual(run({ '@graph': graph }).map((x) => [x.name, x.offers.length, x.brand]), [['V1', 1, 'Acme']]);
+    }
+  });
+}
+
+test('priceType: null still marks a priceSpecification entry as skipped', () => {
+  const specs = [{ priceType: null, price: '99', priceCurrency: 'EUR' }, { price: '59.00', priceCurrency: 'EUR' }];
+  assert.deepEqual(priced(run(prod({ offers: { '@type': 'Offer', priceSpecification: specs } }))), ['59.00 EUR']);
+});
+
+test('mainEntity depth limit: 64 levels found, 65 not', () => {
+  const nest = (n: number): unknown => {
+    let node: unknown = prod({});
+    for (let i = 0; i < n; i++) node = { '@type': 'WebPage', mainEntity: node };
+    return node;
+  };
+  assert.equal(run(nest(64)).length, 1);
+  assert.equal(run(nest(65)).length, 0);
+});
