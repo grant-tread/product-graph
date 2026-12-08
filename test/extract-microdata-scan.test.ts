@@ -138,3 +138,22 @@ test('text after a tag is attached to the right frame only', () => {
   assert.equal(r[0]!.name, 'A');
   assert.equal(r[0]!.sku, 'S');
 });
+
+test('nested text frames pop in order', () => {
+  const r = run(`${P}<b itemprop="name">A<i itemprop="sku">B</i>C</b></div>`);
+  assert.equal(r[0]!.name, 'ABC');
+  assert.equal(r[0]!.sku, 'B');
+});
+
+test('raw-text end tag needs a delimiter after the name', () => {
+  assert.deepEqual(names(`${P}<b itemprop="name">A<script>1</scriptx>2</script>B</b></div>`), ['AB']);
+});
+
+test('cut-off input keeps the text of a name element still open', () => {
+  assert.deepEqual(names(`${P}<b itemprop="name">A<!-- never`), ['A']);
+  assert.deepEqual(names(`${P}<b itemprop="name">A</i`), ['A']);
+  assert.deepEqual(names(`${P}<b itemprop="name">A<i class="x`), ['A']);
+  assert.deepEqual(names(`${P}<b itemprop="name">A<script>x</script`), ["A"]);
+  assert.deepEqual(names(`${P}<b itemprop="name">A<script>x</script `), ["A"]);
+  assert.deepEqual(names(`${P}<b itemprop="name">A<script>x`), ['A']);
+});
