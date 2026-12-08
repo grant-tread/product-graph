@@ -29,6 +29,8 @@ node src/cli.ts search <text> [--db <path>]
 node src/cli.ts history <productId> [--db <path>]
 node src/cli.ts mcp [--db <path>]
 node src/cli.ts audit <dir> [--manifest <file>] [--baseline <file>] [--min-score <0-100>] [--format text|json]
+node src/cli.ts collect <dir> --list <file>
+node src/cli.ts review <dir> [--review <file>] [--write] [--format text|json]
 node src/cli.ts bench [--format text|json]
 ```
 
@@ -259,7 +261,8 @@ where s is 1 for pass, 0.5 for warn and 0 for fail. If nothing is scored the sco
   internal error (`audit: internal error (<name>)`), or a flag the command does not take. Nothing is
   printed to stdout.
 
-`--manifest`, `--baseline` and `--min-score` belong to `audit` only; `--format` to `audit` and `bench`.
+`--manifest`, `--baseline` and `--min-score` belong to `audit` only; `--format` to `audit`, `bench` and `review`;
+`--list` to `collect`; `--review` and `--write` to `review`.
 
 ### CI with a baseline
 
@@ -296,7 +299,38 @@ The manifest, the baseline and the pages are untrusted input.
 - An offer without a currency is dropped by the extractor.
 - Names are trimmed, not whitespace-collapsed.
 - Manifest truth is matched to the first product on the page, not to a chosen variant.
-- No European decimal commas (`59,00`) in the price search.
+- - European formats (`59,00 €`, `1.299,00 €`, `1 299 €`) are found. Swiss `1'299.00` is not.
+- JSON-LD: an offer with no `price` but a `priceSpecification` (first object entry without `priceType`) is read.
+- JSON-LD: `@type` may be a full schema.org URL (`https://schema.org/Product`).
+- JSON-LD: a product under `mainEntity` is found.
+
+### Kill test on real pages
+
+The kill test asks: on real shop pages, do at least 30% have a real defect that `audit` finds? These commands
+build the corpus and print the tally. Keep everything in the gitignored `corpus/` folder.
+
+1. Write a list file, one line per page: `URL` or `URL<TAB>FILE`. `FILE` is a page you saved from a browser,
+   a relative `.html` name inside the folder. Blank lines and lines starting with `#` are ignored. The list is
+   at most 1 MiB and 10,000 lines.
+2. `node src/cli.ts collect corpus --list list.txt` creates the folder if needed and writes `corpus/audit.json`
+   with every page as role `own`. A URL-only line is fetched through your Firecrawl server (same `FIRECRAWL_*`
+   variables as `capture-url`) and saved as `p-<12 hex of sha256(url)>.html`. `collect` waits 2 s between
+   fetches and resumes without refetching saved pages. Entries already in `audit.json` are kept unchanged.
+3. `collect` prints `added`, `kept` and `skipped` (line number and reason) as JSON. It exits 0 with no skips and
+   1 with any. A skipped line never stops the run. Reasons: malformed line, invalid URL, duplicate URL, URL with
+   a username or password, file missing or outside the folder or over 10 MiB, fetch failed, page looks like
+   Shopify. Loopback and private-address URLs are allowed, since you write the list. The manifest stops at
+   1 MiB and 10,000 entries; later lines are skipped and say why.
+4. `node src/cli.ts audit corpus` as above.
+5. `node src/cli.ts review corpus --write` writes `corpus/review.json` (or `--review <file>`) with one entry
+   per finding, where a finding is a failed check of an own page. Edit each `verdict` by hand: `"real"`,
+   `"not-real"` or `null`. `--write` keeps existing verdicts and notes. An entry that matches no current finding
+   (the file, check id or message changed) is stale and is counted as such; a stale entry with a verdict is
+   kept, a stale entry without one is dropped.
+6. `node src/cli.ts review corpus [--format text|json]` prints the tally and exits 0. A page is
+   confirmed when it has at least one `real` finding. The verdict is `pass` when confirmed pages are at least
+   30% of pages, `stop` when even confirming every unreviewed page cannot reach 30%, otherwise `open`. Fewer
+   than 50 pages adds a note. The text output never prints notes.
 
 ## bench
 
