@@ -306,3 +306,17 @@ test('S1 constants equal the contract values; the CHECKS ids pin the CheckId uni
   assert.deepEqual(AVAILABILITY_TEXT, { InStock: 'In stock', OutOfStock: 'Out of stock', PreOrder: 'Pre-order' });
   assert.equal(AUDIT_DEFAULT_CAPTURED_AT, '2000-01-01T00:00:00.000Z');
 });
+
+test('priceIndex: a price glued to an ISO currency code in capitals is found', () => {
+  for (const t of ['USD59.00', '(EUR59.00)', '-CHF59.00', 'Price:JPY59.00', 'TOP59.00', 'ALL59.00', 'TRY59.00']) {
+    assert.equal(priceIndex(t, '59.00'), t.indexOf('59'), t);
+  }
+  assert.equal(priceIndex('USD1,299.00', '1299.00'), 3);
+});
+
+test('priceIndex: letters, digits or lowercase codes glued in front still disqualify', () => {
+  const no = ['usd59.00', 'Usd59.00', 'XUSD59.00', 'éUSD59.00', '𝐀USD59.00', '1USD59.00', 'SKU59.00', 'EAN59.00',
+    'MPN59.00', 'A59.00', 'US59.00', '𝐀59.00', 'USD59.001', 'USD59.00,5', 'USD159.00'];
+  for (const t of no) assert.equal(priceIndex(t, '59.00'), -1, t);
+  assert.equal(priceIndex('𝐀59', '59'), -1);
+});

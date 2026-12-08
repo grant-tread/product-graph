@@ -1,10 +1,13 @@
 import { ARM_IDS, TASK_FAMILIES } from './types.ts';
 import type { Arm, ArmResult, Page, ScoreRow, Task, TaskFamily } from './types.ts';
-import { estTokens } from './tokens.ts';
+import { CURRENCY_CODES, estTokens } from './tokens.ts';
 
 export function present(text: string, needle: string): boolean {
   if (needle === '') return false;
-  return new RegExp(`(?<![\\p{L}\\p{N}])${RegExp.escape(needle)}(?![\\p{L}\\p{N}]|[.,]\\p{N})`, 'iu').test(text);
+  const start = /^[0-9]/.test(needle)
+    ? `(?:(?<![\\p{L}\\p{N}])|(?<=(?<![\\p{L}\\p{N}])(?-i:${[...CURRENCY_CODES].join('|')})))`
+    : '(?<![\\p{L}\\p{N}])';
+  return new RegExp(`${start}${RegExp.escape(needle)}(?![\\p{L}\\p{N}]|[.,]\\p{N})`, 'iu').test(text);
 }
 
 const isCorrect = (task: Task, context: string): boolean =>

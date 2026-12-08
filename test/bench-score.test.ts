@@ -110,3 +110,17 @@ test('scoreArms: ARM_IDS order, absent arms omitted', () => {
   assert.deepEqual(rows.map((r) => r.arm), ['A', 'R', 'D']);
   assert.deepEqual(scoreArms([]), []);
 });
+
+test('present: a price glued to an ISO currency code in capitals is found', () => {
+  for (const t of ['USD59.00', '(EUR59.00)', '-CHF59.00', 'Price:JPY59.00', 'TOP59.00', 'ALL59.00', 'TRY59.00']) {
+    assert.equal(present(t, '59.00'), true, t);
+  }
+  assert.equal(present('USD1,299.00', '1,299.00'), true);
+});
+
+test('present: letters, digits or lowercase codes glued in front still disqualify', () => {
+  const no = ['usd59.00', 'Usd59.00', 'XUSD59.00', 'éUSD59.00', '𝐀USD59.00', '1USD59.00', 'SKU59.00', 'EAN59.00',
+    'MPN59.00', 'A59.00', 'US59.00', '𝐀59.00', 'USD59.001', 'USD59.00,5', 'USD159.00'];
+  for (const t of no) assert.equal(present(t, '59.00'), false, t);
+  assert.equal(present('USDInStock', 'InStock'), false);
+});

@@ -20,8 +20,10 @@ const CLOSE_RE: { readonly [name: string]: RegExp } = {
 // Same rule as src/extract/jsonld.ts (not exported there).
 const LD_TYPE_RE = /\stype\s*=\s*(?:"application\/ld\+json"|'application\/ld\+json'|application\/ld\+json(?![^\s>/]))/i;
 const NUMBER_RE = /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g;
-const LETTER_OR_DIGIT_RE = /[\p{L}\p{N}]/u;
 const DIGIT_RE = /[0-9]/;
+const LETTER_OR_DIGIT_END_RE = /[\p{L}\p{N}]$/u;
+/** ISO 4217 codes, fixed at load: a price glued to one (`USD59.00`) is still a standalone price. */
+export const CURRENCY_CODES: ReadonlySet<string> = new Set(Intl.supportedValuesOf('currency'));
 
 interface Tag {
   readonly name: string;     // lower case
@@ -145,12 +147,20 @@ export function productFile(records: readonly ProductRecord[]): string {
   })));
 }
 
+/** True when the code point ending just before `end` is a letter or digit. Reads at most 2 units. */
+const alnumBefore = (text: string, end: number): boolean =>
+  end > 0 && LETTER_OR_DIGIT_END_RE.test(text.slice(Math.max(0, end - 2), end));
+
+/** True when `i` follows a capital ISO code that has no letter or digit in front of it. Reads at most 5 units. */
+const codePrefixed = (text: string, i: number): boolean =>
+  i >= 3 && CURRENCY_CODES.has(text.slice(i - 3, i)) && !alnumBefore(text, i - 3);
+
 const isSeparator = (c: string | undefined): boolean => c === '.' || c === ',';
 
 /** A number is standalone unless glued to a word (`A59`) or part of a longer decimal (`59,95`, `1.299,00`). */
 function isStandalone(text: string, start: number, end: number): boolean {
   const before = text[start - 1];
-  if (before !== undefined && LETTER_OR_DIGIT_RE.test(before)) return false;
+  if (alnumBefore(text, start) && !codePrefixed(text, start)) return false;
   if (isSeparator(before) && DIGIT_RE.test(text[start - 2] ?? '')) return false;
   // The thousands branch can stop mid-run (`1,2345` matches `1,234`), so a digit right after also disqualifies.
   if (DIGIT_RE.test(text[end] ?? '')) return false;
