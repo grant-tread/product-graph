@@ -27,9 +27,8 @@ function hasType(o: Obj, type: string): boolean {
 
 function gtinOf(p: Obj): string | null {
   for (const k of GTIN_KEYS) {
-    const raw = own(p, k);
-    if (raw === undefined || raw === null) continue;
-    return gtinFrom(raw);
+    const g = gtinFrom(own(p, k));
+    if (g !== null) return g;
   }
   return null;
 }
