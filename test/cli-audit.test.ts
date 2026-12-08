@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tempDir } from './temp-dir.ts';
 import { CHECKS } from '../src/bench/types.ts';
+import { AuditInputError, runAudit } from '../src/audit/run.ts';
+import { renderJson, renderText } from '../src/audit/report.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const CLI = join(ROOT, 'src/cli.ts');
@@ -27,10 +29,22 @@ function setup(pages: Record<string, string>, manifest: unknown): string {
   return dir;
 }
 const audit = (...args: string[]) => spawnSync('node', [CLI, 'audit', ...args], { encoding: 'utf8', timeout: 30000 });
+/** In-process twin of audit(): same shape, same error mapping as src/cli.ts (AuditInputError -> status 2). Usage errors stay on the CLI. */
+function auditIn(dir: string, ...args: string[]): { status: number; stdout: string; stderr: string } {
+  const opt = (flag: string): string | undefined => { const i = args.indexOf(flag); return i < 0 ? undefined : args[i + 1]; };
+  const ms = opt('--min-score');
+  try {
+    const { report, exitCode } = runAudit({ dir, manifest: opt('--manifest'), baseline: opt('--baseline'), minScore: ms === undefined ? undefined : Number(ms) });
+    return { status: exitCode, stdout: opt('--format') === 'json' ? renderJson(report) : renderText(report), stderr: '' };
+  } catch (e) {
+    if (!(e instanceof AuditInputError)) throw e;
+    return { status: 2, stdout: '', stderr: `error: audit: ${e.message}\n` };
+  }
+}
 const good = (): string => setup({ 'a.html': PRODUCT }, { pages: [entry('a.html')] });
 // stderr may also carry Node's SQLite ExperimentalWarning lines; the error is one line starting "error:".
-const errorLine = (r: ReturnType<typeof audit>): string => r.stderr.split('\n').find((l) => l.startsWith('error:')) ?? '';
-const rejects = (r: ReturnType<typeof audit>, pattern?: RegExp): void => {
+const errorLine = (r: ReturnType<typeof auditIn>): string => r.stderr.split('\n').find((l) => l.startsWith('error:')) ?? '';
+const rejects = (r: ReturnType<typeof auditIn>, pattern?: RegExp): void => {
   assert.equal(r.status, 2, r.stderr);
   assert.equal(r.stdout, '', 'no partial report on stdout');
   assert.match(errorLine(r), /^error: audit: .+/);
@@ -64,7 +78,7 @@ test('an own page with a failing check exits 1', () => {
 
 test('a failing competitor page does not fail the run', () => {
   const dir = setup({ 'a.html': PRODUCT, 'c.html': NO_PRODUCT }, { pages: [entry('a.html'), entry('c.html', { role: 'competitor' })] });
-  assert.equal(audit(dir).status, 0);
+  assert.equal(auditIn(dir).status, 0);
 });
 
 test('--min-score: below the score exits 1, at it exits 0', () => {
@@ -108,7 +122,7 @@ test('manifest problems exit 2', () => {
   ];
   for (const [name, manifest] of cases) {
     const dir = setup({ 'a.html': PRODUCT, 'a.txt': 'x' }, manifest);
-    const r = audit(dir);
+    const r = auditIn(dir);
     assert.equal(r.status, 2, `${name}: ${r.stderr}`);
     assert.equal(r.stdout, '', name);
     assert.match(errorLine(r), /^error: audit: /, name);
@@ -116,17 +130,17 @@ test('manifest problems exit 2', () => {
 });
 
 test('manifest of 1 MiB + 1 byte is rejected before parsing; 10,001 entries rejected', () => {
-  rejects(audit(setup({}, `{"pages":[],"pad":"${'x'.repeat(MIB)}"}`)), /manifest is larger/);
+  rejects(auditIn(setup({}, `{"pages":[],"pad":"${'x'.repeat(MIB)}"}`)), /manifest is larger/);
   const many = Array.from({ length: 10_001 }, (_, i) => entry(`p${i}.html`));
-  rejects(audit(setup({}, { pages: many })), /1-10000/);
+  rejects(auditIn(setup({}, { pages: many })), /1-10000/);
 });
 
 test('--manifest overrides the default location', () => {
   const dir = setup({ 'a.html': PRODUCT }, null);
   const m = join(tempDir('pg-audit-m-'), 'm.json');
   writeFileSync(m, JSON.stringify({ pages: [entry('a.html')] }));
-  assert.equal(audit(dir, '--manifest', m).status, 0);
-  rejects(audit(dir));
+  assert.equal(auditIn(dir, '--manifest', m).status, 0);
+  rejects(auditIn(dir));
 });
 
 test('escape attempts are rejected: .., absolute, symlink out, sibling-prefix dir', () => {
@@ -137,7 +151,7 @@ test('escape attempts are rejected: .., absolute, symlink out, sibling-prefix di
   const m = (file: string) => writeFileSync(join(dir, 'audit.json'), JSON.stringify({ pages: [entry('a.html'), entry(file)] }));
   for (const file of [`../${outer.split('/').pop()}/x.html`, join(outer, 'x.html'), 'link.html']) {
     m(file);
-    rejects(audit(dir));
+    rejects(auditIn(dir));
   }
   // dir /t/a-b must not accept a symlink resolving into /t/a-bc/
   const base = tempDir('pg-audit-pfx-');
@@ -147,35 +161,35 @@ test('escape attempts are rejected: .., absolute, symlink out, sibling-prefix di
   writeFileSync(join(base, 'a-b', 'a.html'), PRODUCT);
   symlinkSync(join(base, 'a-bc', 'x.html'), join(base, 'a-b', 'sib.html'));
   writeFileSync(join(base, 'a-b', 'audit.json'), JSON.stringify({ pages: [entry('a.html'), entry('sib.html')] }));
-  rejects(audit(join(base, 'a-b')), /outside the directory/);
+  rejects(auditIn(join(base, 'a-b')), /outside the directory/);
 });
 
 test('a symlink that stays inside the dir is fine', () => {
   const dir = good();
   symlinkSync(join(dir, 'a.html'), join(dir, 'b.html'));
   writeFileSync(join(dir, 'audit.json'), JSON.stringify({ pages: [entry('b.html')] }));
-  assert.equal(audit(dir).status, 0);
+  assert.equal(auditIn(dir).status, 0);
   writeFileSync(join(dir, 'audit.json'), JSON.stringify({ pages: [entry('a.html'), entry('b.html')] }));
-  rejects(audit(dir), /twice/); // same real file under two names
+  rejects(auditIn(dir), /twice/); // same real file under two names
 });
 
 test('page size: exactly 10 MiB accepted, 10 MiB + 1 rejected, even when a later page is bad', () => {
   const pad = (n: number): string => PRODUCT + ' '.repeat(n - Buffer.byteLength(PRODUCT));
   const ok = setup({ 'a.html': pad(10 * MIB) }, { pages: [entry('a.html')] });
-  assert.equal(audit(ok).status, 0);
+  assert.equal(auditIn(ok).status, 0);
   const big = setup({ 'a.html': PRODUCT, 'b.html': pad(10 * MIB + 1) }, { pages: [entry('a.html'), entry('b.html')] });
-  rejects(audit(big), /larger than/);
+  rejects(auditIn(big), /larger than/);
 });
 
 test('a directory named like a page, and a missing dir, exit 2', () => {
   const dir = setup({}, { pages: [entry('d.html')] });
   mkdirSync(join(dir, 'd.html'));
-  rejects(audit(dir), /not a regular file/);
-  rejects(audit(join(dir, 'nope')));
+  rejects(auditIn(dir), /not a regular file/);
+  rejects(auditIn(join(dir, 'nope')));
 });
 
 function baselineFor(dir: string, mutate: (r: any) => void): string {
-  const r = JSON.parse(audit(dir, '--format', 'json').stdout);
+  const r = JSON.parse(auditIn(dir, '--format', 'json').stdout);
   mutate(r);
   const path = join(tempDir('pg-audit-b-'), 'base.json');
   writeFileSync(path, JSON.stringify(r));
@@ -184,14 +198,14 @@ function baselineFor(dir: string, mutate: (r: any) => void): string {
 
 test('a baseline regression exits 1 and is listed; an equal baseline exits 0', () => {
   const dir = good();
-  assert.equal(audit(dir, '--baseline', baselineFor(dir, () => {})).status, 0);
+  assert.equal(auditIn(dir, '--baseline', baselineFor(dir, () => {})).status, 0);
   // pretend the page used to be much smaller: visible tokens regress
-  const r = audit(dir, '--baseline', baselineFor(dir, (b) => { b.pages[0].visibleTokens = 1; }));
+  const r = auditIn(dir, '--baseline', baselineFor(dir, (b) => { b.pages[0].visibleTokens = 1; }));
   assert.equal(r.status, 1);
   assert.match(r.stdout, /regressions\n {2}a\.html {2}tokens\.visible/);
   // a worse truth.match status than baseline
   const dir2 = setup({ 'a.html': PRODUCT }, { pages: [entry('a.html', { expected: { brand: 'Other' } })] });
-  const r2 = audit(dir2, '--baseline', baselineFor(dir2, (b) => {
+  const r2 = auditIn(dir2, '--baseline', baselineFor(dir2, (b) => {
     b.pages[0].checks.find((c: any) => c.id === 'truth.match').status = 'pass';
   }));
   assert.equal(r2.status, 1);
@@ -211,19 +225,19 @@ test('bad baselines exit 2', () => {
     ['site not array', (b) => { b.site = null; }],
     ['bad site status', (b) => { b.site[0].status = 'ok'; }],
   ];
-  for (const [name, mutate] of cases) rejects(audit(dir, '--baseline', baselineFor(dir, mutate)), /baseline/);
-  rejects(audit(dir, '--baseline', join(dir, 'missing.json')), /baseline/);
+  for (const [name, mutate] of cases) rejects(auditIn(dir, '--baseline', baselineFor(dir, mutate)), /baseline/);
+  rejects(auditIn(dir, '--baseline', join(dir, 'missing.json')), /baseline/);
   writeFileSync(join(dir, 'bad.json'), 'not json {');
-  rejects(audit(dir, '--baseline', join(dir, 'bad.json')), /baseline is not valid JSON/);
+  rejects(auditIn(dir, '--baseline', join(dir, 'bad.json')), /baseline is not valid JSON/);
 });
 
 test('error messages do not echo file contents', () => {
-  const r = audit(setup({ 'a.html': PRODUCT }, '{"pages": Q7}'));
+  const r = auditIn(setup({ 'a.html': PRODUCT }, '{"pages": Q7}'));
   rejects(r, /not valid JSON/);
   assert.ok(!r.stderr.includes('Q7'));
   const dir = good();
   writeFileSync(join(dir, 'bad.json'), '{"version": Q7}');
-  const r3 = audit(dir, '--baseline', join(dir, 'bad.json'));
+  const r3 = auditIn(dir, '--baseline', join(dir, 'bad.json'));
   rejects(r3, /not valid JSON/);
   assert.ok(!r3.stderr.includes('Q7'));
 });
@@ -231,32 +245,32 @@ test('error messages do not echo file contents', () => {
 test('file names with control, bidi or line-separator characters are rejected (real files)', () => {
   for (const name of ['a\n  PASS  x.html', 'a\u007f.html', 'a‮.html', 'a .html', 'a\u0085.html', 'a​.html']) {
     const dir = setup({ [name]: PRODUCT }, { pages: [entry(name)] });
-    rejects(audit(dir), /control characters/);
+    rejects(auditIn(dir), /control characters/);
   }
 });
 
 test('absolute path, empty pages, null capturedAt, exact limits', () => {
-  rejects(audit(setup({ 'a.html': PRODUCT }, { pages: [entry('/a.html')] })), /must be relative/);
-  rejects(audit(setup({ 'a.html': PRODUCT }, { pages: [] })), /1-10000/);
-  rejects(audit(setup({ 'a.html': PRODUCT }, { pages: [entry('a.html', { capturedAt: null })] })), /capturedAt/);
+  rejects(auditIn(setup({ 'a.html': PRODUCT }, { pages: [entry('/a.html')] })), /must be relative/);
+  rejects(auditIn(setup({ 'a.html': PRODUCT }, { pages: [] })), /1-10000/);
+  rejects(auditIn(setup({ 'a.html': PRODUCT }, { pages: [entry('a.html', { capturedAt: null })] })), /capturedAt/);
   const base = JSON.stringify({ pages: [entry('a.html')] });
   const padded = base.slice(0, -1) + ' '.repeat(MIB - base.length) + '}';
   assert.equal(padded.length, MIB);
-  assert.equal(audit(setup({ 'a.html': PRODUCT }, padded)).status, 0);
+  assert.equal(auditIn(setup({ 'a.html': PRODUCT }, padded)).status, 0);
   const many = Array.from({ length: 10_000 }, (_, i) => entry(`p${i}.html`));
-  rejects(audit(setup({}, { pages: many })), /page file not found/);
-  assert.equal(audit(good(), '--min-score', '100').status, 0);
+  rejects(auditIn(setup({}, { pages: many })), /page file not found/);
+  assert.equal(auditIn(good(), '--min-score', '100').status, 0);
 });
 
 test('missing dir with an explicit manifest exits 2 with the directory message', () => {
   const m = join(tempDir('pg-audit-m-'), 'm.json');
   writeFileSync(m, JSON.stringify({ pages: [entry('a.html')] }));
-  rejects(audit('/nonexistent-pg-dir', '--manifest', m), /directory not found/);
+  rejects(auditIn('/nonexistent-pg-dir', '--manifest', m), /directory not found/);
 });
 
 test('visibleTokens counts visible text, not the raw body', () => {
   const body = PRODUCT + `<script>${'x'.repeat(40_000)}</script>`;
-  const r = JSON.parse(audit(setup({ 'a.html': body }, { pages: [entry('a.html')] }), '--format', 'json').stdout);
+  const r = JSON.parse(auditIn(setup({ 'a.html': body }, { pages: [entry('a.html')] }), '--format', 'json').stdout);
   assert.equal(r.pages[0].visibleTokens, estTokens(visibleText(body)));
   assert.ok(r.pages[0].visibleTokens < 1000);
 });
@@ -265,18 +279,18 @@ const PRODUCT_B = PRODUCT.replace('"Lumina"', '"Other"').replace('ATL-100', 'ZZZ
 
 test('site checks are wired: gtin conflict fails and exits 1; price position is info', () => {
   const dir = setup({ 'a.html': PRODUCT, 'b.html': PRODUCT_B }, { pages: [entry('a.html'), entry('b.html')] });
-  const r = audit(dir);
+  const r = auditIn(dir);
   assert.equal(r.status, 1);
   assert.match(r.stdout, /FAIL {2}site\.identity/);
   const dir2 = setup({ 'a.html': PRODUCT, 'c.html': PRODUCT }, { pages: [entry('a.html'), entry('c.html', { role: 'competitor' })] });
-  const r2 = audit(dir2);
+  const r2 = auditIn(dir2);
   assert.equal(r2.status, 0, r2.stdout);
   assert.match(r2.stdout, /INFO {2}site\.pricePosition/);
 });
 
 test('output with several pages and site checks is byte-identical across runs', () => {
   const dir = setup({ 'a.html': PRODUCT, 'b.html': PRODUCT_B, 'c.html': PRODUCT }, { pages: [entry('a.html'), entry('b.html'), entry('c.html', { role: 'competitor' })] });
-  for (const f of ['text', 'json']) assert.equal(audit(dir, '--format', f).stdout, audit(dir, '--format', f).stdout);
+  for (const f of ['text', 'json']) assert.equal(auditIn(dir, '--format', f).stdout, auditIn(dir, '--format', f).stdout);
 });
 
 test('more bad baselines exit 2', () => {
@@ -289,8 +303,8 @@ test('more bad baselines exit 2', () => {
     (b) => { b.site = Array(14).fill({ id: 'site.identity', status: 'pass' }); },
     (b) => { b.pages = Array(10_001).fill(b.pages[0]); },
   ];
-  for (const mutate of cases) rejects(audit(dir, '--baseline', baselineFor(dir, mutate)), /baseline/);
-  assert.equal(audit(dir, '--baseline', baselineFor(dir, (b) => { b.pages = Array(10_000).fill(b.pages[0]); })).status, 0);
+  for (const mutate of cases) rejects(auditIn(dir, '--baseline', baselineFor(dir, mutate)), /baseline/);
+  assert.equal(auditIn(dir, '--baseline', baselineFor(dir, (b) => { b.pages = Array(10_000).fill(b.pages[0]); })).status, 0);
 });
 
 const HANG = { encoding: 'utf8', timeout: 10_000 } as const;
@@ -320,15 +334,15 @@ test('a default manifest that is a symlink out of the dir is rejected; an explic
   writeFileSync(join(outer, 'm.json'), JSON.stringify({ pages: [entry('a.html')] }));
   const dir = setup({ 'a.html': PRODUCT }, null);
   symlinkSync(join(outer, 'm.json'), join(dir, 'audit.json'));
-  rejects(audit(dir), /outside the directory/);
-  assert.equal(audit(dir, '--manifest', join(outer, 'm.json')).status, 0);
+  rejects(auditIn(dir), /outside the directory/);
+  assert.equal(auditIn(dir, '--manifest', join(outer, 'm.json')).status, 0);
 });
 
 test('duplicates by path and a symlinked dir', () => {
-  rejects(audit(setup({ 'a.html': PRODUCT }, { pages: [entry('a.html'), entry('./a.html')] })), /twice/);
+  rejects(auditIn(setup({ 'a.html': PRODUCT }, { pages: [entry('a.html'), entry('./a.html')] })), /twice/);
   const link = join(tempDir('pg-audit-l-'), 'link');
   symlinkSync(good(), link);
-  assert.equal(audit(link).status, 0);
+  assert.equal(auditIn(link).status, 0);
 });
 
 test('flags belong to their command', () => {
@@ -342,7 +356,7 @@ test('flags belong to their command', () => {
 
 // ---- T46b: pin the reason, key by key, guard by guard ----
 
-const withManifest = (manifest: unknown) => audit(setup({ 'a.html': PRODUCT }, manifest));
+const withManifest = (manifest: unknown) => auditIn(setup({ 'a.html': PRODUCT }, manifest));
 const onlyEntry = (extra: object) => ({ pages: [entry('a.html', extra)] });
 
 test('manifest validation gives the specific message', () => {
@@ -404,13 +418,13 @@ test('an unknown key longer than 80 characters is quoted truncated', () => {
 });
 
 test('page-level failures give their messages', () => {
-  rejects(audit(setup({}, { pages: [entry('gone.html')] })), /page file not found: "gone\.html"/);
-  rejects(audit(setup({ 'a.html': PRODUCT }, { pages: [entry('a.html'), entry('./a.html')] })), /manifest lists the same page twice: "\.\/a\.html"/);
-  rejects(audit(join(tempDir('pg-audit-n-'), 'nope')), /directory not found/);
-  rejects(audit(setup({ 'a.html': PRODUCT }, null)), /manifest not found or unreadable/);
-  rejects(audit(setup({ 'a.html': PRODUCT }, '[]')), /manifest must be an object/);
-  rejects(audit(setup({ 'a.html': PRODUCT }, '{nope')), /manifest is not valid JSON/);
-  rejects(audit(setup({ 'a.html': PRODUCT }, { pages: [entry('a.html')] }), '--manifest', '/nonexistent-pg-manifest.json'), /manifest not found or unreadable/);
+  rejects(auditIn(setup({}, { pages: [entry('gone.html')] })), /page file not found: "gone\.html"/);
+  rejects(auditIn(setup({ 'a.html': PRODUCT }, { pages: [entry('a.html'), entry('./a.html')] })), /manifest lists the same page twice: "\.\/a\.html"/);
+  rejects(auditIn(join(tempDir('pg-audit-n-'), 'nope')), /directory not found/);
+  rejects(auditIn(setup({ 'a.html': PRODUCT }, null)), /manifest not found or unreadable/);
+  rejects(auditIn(setup({ 'a.html': PRODUCT }, '[]')), /manifest must be an object/);
+  rejects(auditIn(setup({ 'a.html': PRODUCT }, '{nope')), /manifest is not valid JSON/);
+  rejects(auditIn(setup({ 'a.html': PRODUCT }, { pages: [entry('a.html')] }), '--manifest', '/nonexistent-pg-manifest.json'), /manifest not found or unreadable/);
 });
 
 // Hardcoded on purpose: an independent copy catches a status dropped from src, which importing it would not.
@@ -419,13 +433,13 @@ const STATUS_LIST = ['pass', 'warn', 'fail', 'skip', 'info'];
 test('baseline: each status is accepted; an unknown one gives 2 with the check message', () => {
   const dir = good();
   for (const s of STATUS_LIST) {
-    const r = audit(dir, '--baseline', baselineFor(dir, (b) => { b.pages[0].checks[0].status = s; }));
+    const r = auditIn(dir, '--baseline', baselineFor(dir, (b) => { b.pages[0].checks[0].status = s; }));
     assert.notEqual(r.status, 2, `${s}: ${r.stderr}`);
-    const rs = audit(dir, '--baseline', baselineFor(dir, (b) => { b.site[0].status = s; }));
+    const rs = auditIn(dir, '--baseline', baselineFor(dir, (b) => { b.site[0].status = s; }));
     assert.notEqual(rs.status, 2, `site ${s}: ${rs.stderr}`);
   }
-  rejects(audit(dir, '--baseline', baselineFor(dir, (b) => { b.pages[0].checks[0].status = 'great'; })), /baseline page checks has an invalid check/);
-  rejects(audit(dir, '--baseline', baselineFor(dir, (b) => { b.site[0].status = 'great'; })), /baseline site has an invalid check/);
+  rejects(auditIn(dir, '--baseline', baselineFor(dir, (b) => { b.pages[0].checks[0].status = 'great'; })), /baseline page checks has an invalid check/);
+  rejects(auditIn(dir, '--baseline', baselineFor(dir, (b) => { b.site[0].status = 'great'; })), /baseline site has an invalid check/);
 });
 
 test('baseline problems give their specific messages', () => {
@@ -447,22 +461,22 @@ test('baseline problems give their specific messages', () => {
     [(b) => { b.site = Array(99).fill({ id: 'site.identity', status: 'pass' }); }, /baseline site must be an array of at most \d+ checks/],
     [(b) => { b.pages = Array(10_001).fill(b.pages[0]); }, /baseline has more than 10000 pages/],
   ];
-  for (const [mutate, pattern] of cases) rejects(audit(dir, '--baseline', baselineFor(dir, mutate)), pattern);
-  assert.notEqual(audit(dir, '--baseline', baselineFor(dir, (b) => { b.pages[0].visibleTokens = 0; })).status, 2);
-  rejects(audit(dir, '--baseline', join(dir, 'missing.json')), /baseline not found or unreadable/);
+  for (const [mutate, pattern] of cases) rejects(auditIn(dir, '--baseline', baselineFor(dir, mutate)), pattern);
+  assert.notEqual(auditIn(dir, '--baseline', baselineFor(dir, (b) => { b.pages[0].visibleTokens = 0; })).status, 2);
+  rejects(auditIn(dir, '--baseline', join(dir, 'missing.json')), /baseline not found or unreadable/);
 });
 
 test('baseline site list exactly as long as the checks is accepted, one longer is not', () => {
   const dir = good();
   const n = CHECKS.length;
   const fill = (len: number) => (b: any) => { b.site = Array(len).fill({ id: 'site.identity', status: 'pass' }); };
-  assert.notEqual(audit(dir, '--baseline', baselineFor(dir, fill(n))).status, 2);
-  rejects(audit(dir, '--baseline', baselineFor(dir, fill(n + 1))), /at most/);
+  assert.notEqual(auditIn(dir, '--baseline', baselineFor(dir, fill(n))).status, 2);
+  rejects(auditIn(dir, '--baseline', baselineFor(dir, fill(n + 1))), /at most/);
 });
 
 test('a failing competitor page alone never fails the run; own pages stay clean', () => {
   const dir = setup({ 'a.html': PRODUCT, 'c.html': NO_PRODUCT }, { pages: [entry('a.html'), entry('c.html', { role: 'competitor' })] });
-  const run = audit(dir, '--format', 'json');
+  const run = auditIn(dir, '--format', 'json');
   assert.equal(run.status, 0, run.stderr);
   const j = JSON.parse(run.stdout);
   assert.ok(j.pages[1].checks.some((c: any) => c.status === 'fail'), 'competitor has a failing check');
@@ -470,20 +484,38 @@ test('a failing competitor page alone never fails the run; own pages stay clean'
   // Only own pages are scored (S3/S4): the own page passes every scored check, so weighted == total and the score is 100.
   assert.equal(j.score, 100);
   // A baseline equal to the current report: nothing may regress.
-  const same = audit(dir, '--format', 'json', '--baseline', baselineFor(dir, () => {}));
+  const same = auditIn(dir, '--format', 'json', '--baseline', baselineFor(dir, () => {}));
   assert.equal(same.status, 0);
   assert.deepEqual(JSON.parse(same.stdout).regressions, []);
   // --min-score 100 passes only if the competitor's fail did not lower the score; without a minimum the score cannot fail the run.
-  assert.equal(audit(dir, '--min-score', '100').status, 0);
+  assert.equal(auditIn(dir, '--min-score', '100').status, 0);
 });
 
 test('two own pages: one failing check fails the run even though the other passes', () => {
   const dir = setup({ 'a.html': PRODUCT, 'b.html': NO_PRODUCT }, { pages: [entry('a.html'), entry('b.html', { url: 'https://shop.example.com/p/y' })] });
-  const j = JSON.parse(audit(dir, '--format', 'json').stdout);
+  const j = JSON.parse(auditIn(dir, '--format', 'json').stdout);
   assert.ok(!j.pages[0].checks.some((c: any) => c.status === 'fail'), 'first own page passes');
   assert.ok(j.pages[1].checks.some((c: any) => c.status === 'fail'), 'second own page fails');
   assert.ok(!j.site.some((c: any) => c.status === 'fail'), 'no site fail');
   assert.deepEqual(j.regressions, []);
   assert.ok(j.score > 1, `score ${j.score} stays above --min-score`);
-  assert.equal(audit(dir, '--min-score', '1').status, 1); // only the own-page fail can cause this
+  assert.equal(auditIn(dir, '--min-score', '1').status, 1); // only the own-page fail can cause this
+});
+
+test('in-process helper and CLI agree: status, stdout and error line', () => {
+  const ok = good();
+  const bad = setup({ 'a.html': PRODUCT }, '{nope');
+  const fails = setup({ 'a.html': NO_PRODUCT }, { pages: [entry('a.html')] });
+  const cases: string[][] = [[ok], [ok, '--format', 'json'], [fails], [ok, '--min-score', '100'], [bad], [join(tempDir('pg-audit-n-'), 'nope')]];
+  for (const args of cases) {
+    const cli = audit(...args);
+    const inp = auditIn(args[0]!, ...args.slice(1));
+    assert.equal(inp.status, cli.status, args.join(' '));
+    assert.equal(inp.stdout, cli.stdout, args.join(' '));
+    assert.equal(errorLine(inp), errorLine(cli), args.join(' '));
+  }
+});
+
+test('an AuditInputError reaches the CLI as exit 2 with the audit: prefix', () => {
+  rejects(audit(setup({ 'a.html': PRODUCT }, '[]')), /manifest must be an object/);
 });
