@@ -22,7 +22,19 @@ function nameOf(v: unknown): string | null {
 
 function hasType(o: Obj, type: string): boolean {
   const t = own(o, '@type');
-  return t === type || (Array.isArray(t) && t.includes(type));
+  const is = (x: unknown): boolean => x === type || x === `http://schema.org/${type}` || x === `https://schema.org/${type}`;
+  return is(t) || (Array.isArray(t) && t.some(is));
+}
+
+const MAX_PRICE_SPECS = 10;
+
+// First priceSpecification entry that is an object, has no priceType and a valid price.
+function specOf(v: unknown): Obj | null {
+  const items = (Array.isArray(v) ? v : [v]).slice(0, MAX_PRICE_SPECS);
+  for (const i of items) {
+    if (isObj(i) && own(i, 'priceType') === undefined && priceOf(own(i, 'price')) !== null) return i;
+  }
+  return null;
 }
 
 function gtinOf(p: Obj): string | null {
@@ -42,10 +54,17 @@ function imagesOf(v: unknown, base: string): readonly string[] {
 }
 
 function offerOf(o: Obj, base: string, aggregate: boolean): OfferRecord | null {
-  const price = (aggregate ? priceOf(own(o, 'lowPrice')) : null) ?? priceOf(own(o, 'price'));
-  const rawCur = own(o, 'priceCurrency');
+  let price = (aggregate ? priceOf(own(o, 'lowPrice')) : null) ?? priceOf(own(o, 'price'));
   // JSON-LD: the currency must be valid as written (no trimming or case repair).
-  const cur = typeof rawCur === 'string' && /^[A-Z]{3}$/.test(rawCur) ? currencyOf(rawCur) : null;
+  const validCur = (v: unknown): string | null => (typeof v === 'string' && /^[A-Z]{3}$/.test(v) ? currencyOf(v) : null);
+  let cur = validCur(own(o, 'priceCurrency'));
+  if (price === null) {
+    const spec = specOf(own(o, 'priceSpecification'));
+    if (spec !== null) {
+      price = priceOf(own(spec, 'price'));
+      cur ??= validCur(own(spec, 'priceCurrency'));
+    }
+  }
   if (price === null || cur === null) return null;
   return {
     price,
@@ -131,6 +150,7 @@ function findNodes(root: unknown): Found {
       const id = own(node, '@id');
       if (typeof id === 'string' && !ids.has(id)) ids.set(id, node);
       if (hasType(node, 'Product') || hasType(node, 'ProductGroup')) nodes.push(node);
+      stack.push([own(node, 'mainEntity'), depth + 1]);
       stack.push([own(node, '@graph'), depth + 1]);
     }
   }
