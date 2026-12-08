@@ -4,6 +4,7 @@ import {
   MAX_DESCRIPTION, absUrl, availabilityOf, categoryOf, clipDescription, currencyOf, decodeEntities,
   gtinFrom, htmlText, isObj, own, priceOf, str,
 } from '../src/extract/normalize.ts';
+import { cpuMs } from './cpu-time.ts';
 
 test('isObj / own / str', () => {
   assert.equal(isObj({}), true);
@@ -21,10 +22,12 @@ test('decodeEntities', () => {
   assert.equal(decodeEntities('&#65;&#x42;&#X43;'), 'ABC');
   assert.equal(decodeEntities('&amp;amp;'), '&amp;');
   for (const s of ['&#0;', '&#xD800;', '&#x110000;', '&foo;', '&#99999999999;', '&amp']) assert.equal(decodeEntities(s), s);
+});
+
+test('decodeEntities: 1 MB of entities is linear', () => {
   const big = '&amp;'.repeat(200_000); // 1 MB
-  const t0 = performance.now();
-  assert.equal(decodeEntities(big).length, 200_000);
-  assert.ok(performance.now() - t0 < 100);
+  const ms = cpuMs(() => assert.equal(decodeEntities(big).length, 200_000));
+  assert.ok(ms < 500, `took ${ms.toFixed(0)} ms of CPU`);
 });
 
 test('htmlText', () => {

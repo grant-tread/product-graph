@@ -4,6 +4,7 @@ import { auditSite } from '../src/audit/site.ts';
 import { gtinCheckDigitValid } from '../src/audit/checks.ts';
 import type { CheckResult, SitePage } from '../src/bench/types.ts';
 import type { ProductRecord } from '../src/types.ts';
+import { cpuMs } from './cpu-time.ts';
 
 interface Opts { gtin?: string | null; brand?: string | null; mpn?: string | null; price?: string; cur?: string; noOffer?: boolean }
 const rec = (o: Opts = {}): ProductRecord => ({
@@ -253,9 +254,8 @@ test('10,000 pages stay fast and serialisable for every key layout', () => {
   ];
   for (const l of layouts) {
     const pages = Array.from({ length: 10_000 }, (_, i) => page(`p${i}.html`, l.role(i), l.make(i)));
-    const t0 = performance.now();
-    const out = auditSite(pages);
-    const ms = performance.now() - t0;
+    let out: unknown;
+    const ms = cpuMs(() => { out = auditSite(pages); });
     assert.ok(ms < 1000, `${l.name}: ${ms}ms`);
     assert.doesNotThrow(() => JSON.stringify(out), l.name);
   }
