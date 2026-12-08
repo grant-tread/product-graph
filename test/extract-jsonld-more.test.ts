@@ -161,3 +161,131 @@ test('lamp fixtures unchanged', () => {
   assert.equal(r.length, 1);
   assert.equal(r[0]!.offers[0]!.price, '49.99');
 });
+
+// ---- T47a: Stryker gap tests ----
+const P = { '@type': 'Product', name: 'A' };
+const html = (tag: string, body: string): CaptureInput => ({ ...base, contentType: 'text/html', body: `${tag}${body}</script>` });
+const names = (i: CaptureInput) => jsonLdExtractor.extract(i).map((x) => x.name);
+const LD = '<script type="application/ld+json"';
+
+test('ld script type attribute: spaces around =, unquoted forms', () => {
+  const j = JSON.stringify(P);
+  assert.deepEqual(names(html('<script type = "application/ld+json">', j)), ['A']);
+  assert.deepEqual(names(html("<script type\t=\t'application/ld+json'>", j)), ['A']);
+  assert.deepEqual(names(html('<script type=application/ld+json defer>', j)), ['A']);
+  assert.deepEqual(names(html('<script type=application/ld+json>', j)), ['A']);
+  assert.deepEqual(names(html('<script type=application/ld+jsonx>', j)), []);
+});
+
+test('priceCurrency with one stray space is no offer', () => {
+  for (const c of [' USD', 'USD ', 'USDX', 'XUSD']) {
+    assert.deepEqual(run({ ...P, offers: { ...offer('1'), priceCurrency: c } })[0]!.offers, [], c);
+  }
+});
+
+test('an Offer uses price, not lowPrice', () => {
+  const r = run({ ...P, offers: { '@type': 'Offer', lowPrice: '1', price: '2', priceCurrency: 'USD' } });
+  assert.deepEqual(r[0]!.offers.map((o) => o.price), ['2']);
+});
+
+test('no group and no category gives an empty category list', () => {
+  assert.deepEqual([...run(P)[0]!.category], []);
+});
+
+const wrapArr = (n: number, x: unknown): unknown => { let r = x; for (let i = 0; i < n; i++) r = [r]; return r; };
+const wrapGraph = (n: number, x: unknown): unknown => { let r = x; for (let i = 0; i < n; i++) r = { '@graph': r }; return r; };
+
+test('depth limit is exact: 64 levels found, 65 not (arrays and @graph)', () => {
+  assert.deepEqual(run(wrapArr(64, P)).map((x) => x.name), ['A']);
+  assert.deepEqual(run(wrapArr(65, P)), []);
+  assert.deepEqual(run(wrapGraph(64, P)).map((x) => x.name), ['A']);
+  assert.deepEqual(run(wrapGraph(65, P)), []);
+});
+
+test('two nodes with one @id: a reference resolves to the first', () => {
+  const r = run({ '@graph': [
+    { '@type': 'ProductGroup', name: 'G', brand: 'B', hasVariant: [{ '@id': '#v' }] },
+    { '@type': 'Product', '@id': '#v', name: 'V1' },
+    { '@type': 'Product', '@id': '#v', name: 'V2' },
+  ] });
+  assert.deepEqual(r.map((x) => [x.name, x.brand]), [['V1', 'B'], ['V2', null]]);
+});
+
+test('inline typed variant or group with an unknown @id is still used', () => {
+  assert.deepEqual(run({ '@type': 'ProductGroup', name: 'G', hasVariant: [{ '@type': 'Product', '@id': '#nope', name: 'V' }] }).map((x) => x.name), ['V']);
+  const r = run({ '@type': 'Product', name: 'P', isVariantOf: { '@type': 'ProductGroup', '@id': '#nope', name: 'G', brand: 'B' } });
+  assert.deepEqual(r.map((x) => [x.name, x.brand]), [['P', 'B']]);
+});
+
+test('an untyped object in hasVariant is not a variant', () => {
+  assert.deepEqual(run({ '@type': 'ProductGroup', name: 'G', hasVariant: [{ name: 'X' }] }).map((x) => x.name), ['G']);
+});
+
+test('hasVariant as a single object', () => {
+  assert.deepEqual(run({ '@type': 'ProductGroup', name: 'G', hasVariant: { '@type': 'Product', name: 'V' } }).map((x) => x.name), ['V']);
+});
+
+test('a plain Product with hasVariant is not a group', () => {
+  const r = run({ '@graph': [
+    { '@type': 'Product', name: 'P', brand: 'PB', hasVariant: [{ '@id': '#o' }] },
+    { '@type': 'Product', '@id': '#o', name: 'O' },
+  ] });
+  assert.deepEqual(r.map((x) => [x.name, x.brand]), [['P', 'PB'], ['O', null]]);
+});
+
+test('a variant keeps the group that lists it, not its isVariantOf', () => {
+  const r = run({ '@graph': [
+    { '@type': 'ProductGroup', name: 'A', brand: 'BA', hasVariant: [{ '@id': '#v' }] },
+    { '@type': 'ProductGroup', '@id': '#b', name: 'B', brand: 'BB' },
+    { '@type': 'Product', '@id': '#v', name: 'V', isVariantOf: { '@id': '#b' } },
+  ] });
+  assert.deepEqual(r.map((x) => [x.name, x.brand]), [['V', 'BA'], ['B', 'BB']]);
+});
+
+test('a group with isVariantOf another group is still emitted', () => {
+  const r = run({ '@graph': [
+    { '@type': 'ProductGroup', '@id': '#g1', name: 'G1' },
+    { '@type': 'ProductGroup', name: 'G2', isVariantOf: { '@id': '#g1' } },
+  ] });
+  assert.deepEqual(r.map((x) => x.name), ['G1', 'G2']);
+});
+
+test('isVariantOf pointing at a plain Product inherits nothing', () => {
+  const r = run({ '@type': 'Product', name: 'P', isVariantOf: { '@type': 'Product', name: 'Q', brand: 'QB' } });
+  assert.equal(r[0]!.brand, null);
+});
+
+test('one group with 60 variants gives 50 records', () => {
+  const hasVariant = Array.from({ length: 60 }, (_, i) => ({ '@type': 'Product', name: `V${i}` }));
+  assert.equal(run({ '@type': 'ProductGroup', name: 'G', hasVariant }).length, 50);
+});
+
+test('script opener length limit is exact (1000 ok, 1001 skipped)', () => {
+  const j = JSON.stringify(P);
+  const opener = (len: number) => LD + ' '.repeat(len - LD.length); // '>' sits at index len
+  assert.deepEqual(names(html(`${opener(1000)}>`, j)), ['A']);
+  assert.deepEqual(names(html(`${opener(1001)}>`, j)), []);
+});
+
+test('an ld script after long padding is still found', () => {
+  assert.deepEqual(names(html(`<p>${'x'.repeat(1200)}</p>${LD}>`, JSON.stringify(P))), ['A']);
+});
+
+test('only the opener is checked for the ld type', () => {
+  const i = { ...base, contentType: 'text/html', body: `<script>${JSON.stringify(P)}</script>${LD}>{}</script>` };
+  assert.deepEqual(names(i), []);
+});
+
+test('an unterminated ld script gives nothing and does not throw', () => {
+  assert.deepEqual(names({ ...base, contentType: 'text/html', body: `${LD}>${JSON.stringify(P)}` }), []);
+});
+
+test('extractor name is jsonld', () => {
+  assert.equal(jsonLdExtractor.name, 'jsonld');
+});
+
+test('two ld scripts of 30 products give 50', () => {
+  const s = JSON.stringify(Array.from({ length: 30 }, (_, i) => ({ '@type': 'Product', name: `P${i}` })));
+  const r = jsonLdExtractor.extract({ ...base, contentType: 'text/html', body: `${LD}>${s}</script>${LD}>${s}</script>` });
+  assert.equal(r.length, 50);
+});
