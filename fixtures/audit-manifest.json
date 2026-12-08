@@ -1,0 +1,33 @@
+{
+  "pages": [
+    {
+      "file": "shop-a-kettle.html",
+      "url": "https://shop-a.example.com/p/kettle",
+      "capturedAt": "2026-12-01T10:00:00.000Z",
+      "role": "own",
+      "expected": {
+        "name": "Brewline Electric Kettle",
+        "brand": "Brewline",
+        "gtin": "4006381333948",
+        "mpn": "BK-200",
+        "sku": "A-77",
+        "price": "59.00",
+        "priceCurrency": "USD",
+        "availability": "InStock",
+        "variants": 1
+      }
+    },
+    {
+      "file": "shop-b-kettle.html",
+      "url": "https://shop-b.example.org/kettle",
+      "capturedAt": "2026-12-02T10:00:00.000Z",
+      "role": "competitor"
+    },
+    {
+      "file": "shop-c-kettle.html",
+      "url": "https://shop-c.example.com/k",
+      "capturedAt": "2026-12-03T10:00:00.000Z",
+      "role": "competitor"
+    }
+  ]
+}
