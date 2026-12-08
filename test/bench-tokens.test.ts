@@ -326,7 +326,40 @@ test('CURRENCY_CODES is the full ISO 4217 list the runtime knows', () => {
   assert.equal(priceIndex('GBP59.00', '59.00'), 3);
 });
 
-test('priceIndex: a space is not a decimal or thousands separator', () => {
+test('priceIndex: a space does not split or join plain numbers', () => {
   assert.equal(priceIndex('1 59', '59'), 2);
   assert.equal(priceIndex('59 1', '59'), 0);
+});
+
+test('priceIndex: European price formats are found at the first digit', () => {
+  const yes: [string, string][] = [
+    ['59,00 €', '59.00'], ['EUR59,00', '59.00'], ['59,9 €', '59.90'], ['Preis 59,00 €', '59'],
+    ['1.299,00 €', '1299.00'], ['1 299,00 €', '1299.00'], ['1.299 €', '1299'], ['1 299 €', '1299'],
+    ['12.345.678,90', '12345678.90'],
+  ];
+  for (const [t, p] of yes) assert.equal(priceIndex(t, p), t.search(/\d/), t);
+});
+
+test('priceIndex: European look-alikes that are not that price stay not found', () => {
+  const no: [string, string][] = [
+    ['59,000', '59.00'], ['1.299,000', '1299'], ['59,95 €', '59.00'], ['59,95 €', '95'], ['1.299,00 €', '1.299'], ['1 299,00 €', '299'],
+    ['A59,00', '59.00'], ['59,001', '59.00'], ['1.299,00 €', '1299.01'],
+  ];
+  for (const [t, p] of no) assert.equal(priceIndex(t, p), -1, t);
+});
+
+test('priceIndex: a letter after a European price is fine, as after 59.99USD', () => {
+  assert.equal(priceIndex('59,00a', '59.00'), 0);
+});
+
+test('priceIndex: the earlier of the plain and European hit wins', () => {
+  assert.equal(priceIndex('59,00 or 59.00', '59'), 0);
+  assert.equal(priceIndex('59.00 or 59,00', '59'), 0);
+});
+
+test('priceIndex: linear time on 2 MB of European prices', () => {
+  const text = '1.299,00 '.repeat(Math.ceil((2 * 1024 * 1024) / 9));
+  const start = performance.now();
+  assert.equal(priceIndex(text, '5.00'), -1);
+  assert.ok(performance.now() - start < MAX_MS);
 });

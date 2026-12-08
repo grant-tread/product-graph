@@ -20,6 +20,8 @@ const CLOSE_RE: { readonly [name: string]: RegExp } = {
 // Same rule as src/extract/jsonld.ts (not exported there).
 const LD_TYPE_RE = /\stype\s*=\s*(?:"application\/ld\+json"|'application\/ld\+json'|application\/ld\+json(?![^\s>/]))/i;
 const NUMBER_RE = /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g;
+// European formats: `1.299,00`, `1 299,00`, `1.299`, `59,00`. Space means U+0020 only (visibleText collapses the rest).
+const EURO_NUMBER_RE = /\d{1,3}(?:[. ]\d{3})+(?:,\d{1,2})?|\d+,\d{1,2}/g;
 const DIGIT_RE = /[0-9]/;
 const LETTER_OR_DIGIT_END_RE = /[\p{L}\p{N}]$/u;
 /** ISO 4217 codes, fixed at load: a price glued to one (`USD59.00`) is still a standalone price. */
@@ -167,12 +169,16 @@ function isStandalone(text: string, start: number, end: number): boolean {
   return !(isSeparator(text[end]) && DIGIT_RE.test(text[end + 1] ?? ''));
 }
 
-export function priceIndex(text: string, price: string): number {
-  if (!isPrice(price)) return -1;
-  for (const m of text.matchAll(NUMBER_RE)) {
-    if (isStandalone(text, m.index, m.index + m[0].length) && comparePrice(m[0].replaceAll(',', ''), price) === 0) {
-      return m.index;
-    }
+function firstStandalone(text: string, re: RegExp, price: string, normalize: (token: string) => string): number {
+  for (const m of text.matchAll(re)) {
+    if (isStandalone(text, m.index, m.index + m[0].length) && comparePrice(normalize(m[0]), price) === 0) return m.index;
   }
   return -1;
+}
+
+export function priceIndex(text: string, price: string): number {
+  if (!isPrice(price)) return -1;
+  const plain = firstStandalone(text, NUMBER_RE, price, (t) => t.replaceAll(',', ''));
+  const euro = firstStandalone(text, EURO_NUMBER_RE, price, (t) => t.replaceAll(/[. ]/g, '').replace(',', '.'));
+  return plain < 0 ? euro : euro < 0 ? plain : Math.min(plain, euro);
 }
