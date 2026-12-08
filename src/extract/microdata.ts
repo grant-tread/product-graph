@@ -229,8 +229,8 @@ function nameOf(v: string | Item | undefined): string | null {
 
 function gtinOf(p: Item): string | null {
   for (const k of GTIN_KEYS) {
-    const raw = firstText(p, k);
-    if (raw !== null) return gtinFrom(raw);
+    const g = gtinFrom(firstText(p, k));
+    if (g !== null) return g;
   }
   return null;
 }

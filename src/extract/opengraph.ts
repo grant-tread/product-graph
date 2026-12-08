@@ -136,7 +136,7 @@ function extract(input: CaptureInput): readonly ProductRecord[] {
     name: get('og:title') ?? '',
     description: clipDescription(get('og:description')),
     sku: get('product:retailer_item_id'),
-    gtin: gtinFrom(get('product:gtin', 'product:ean', 'product:upc')),
+    gtin: ['product:gtin', 'product:ean', 'product:upc'].map((k) => gtinFrom(first.get(k))).find((g) => g !== null) ?? null,
     mpn: get('product:mfr_part_no'),
     brand: get('product:brand'),
     category: categoryOf(get('product:category')),
