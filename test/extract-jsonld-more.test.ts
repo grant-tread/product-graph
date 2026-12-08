@@ -373,10 +373,18 @@ test('Product under mainEntity is found', () => {
 test('an @id-only mainEntity stub never shadows the full node (WebPage first or last)', () => {
   const v1 = { '@type': 'Product', '@id': '#v1', name: 'V1', sku: 'S1', offers: offer('59.00') };
   const group = { '@type': 'ProductGroup', '@id': '#g', name: 'G', hasVariant: [{ '@id': '#v1' }] };
-  const page = { '@type': 'WebPage', mainEntity: { '@id': '#v1' } };
-  for (const graph of [[page, group, v1], [group, v1, page]]) {
-    assert.deepEqual(run({ '@graph': graph }).map((x) => [x.name, x.offers.length]), [['V1', 1]]);
+  const stubs = [{ '@id': '#v1' }, { '@id': '#v1', '@type': 'Product' }, { '@id': '#v1', '@context': 'https://schema.org' }];
+  for (const stub of stubs) {
+    const page = { '@type': 'WebPage', mainEntity: stub };
+    for (const graph of [[page, group, v1], [group, v1, page]]) {
+      assert.deepEqual(run({ '@graph': graph }).map((x) => [x.name, x.offers.length]), [['V1', 1]], JSON.stringify(stub));
+    }
   }
+});
+
+test('priceType: null still marks a priceSpecification entry as skipped', () => {
+  const specs = [{ priceType: null, price: '99', priceCurrency: 'EUR' }, { price: '59.00', priceCurrency: 'EUR' }];
+  assert.deepEqual(priced(run(prod({ offers: { '@type': 'Offer', priceSpecification: specs } }))), ['59.00 EUR']);
 });
 
 test('mainEntity depth limit: 64 levels found, 65 not', () => {

@@ -27,6 +27,7 @@ function hasType(o: Obj, type: string): boolean {
 }
 
 const MAX_PRICE_SPECS = 10;
+const REF_KEYS: ReadonlySet<string> = new Set(['@id', '@type', '@context']);
 
 // First priceSpecification entry that is an object, has no priceType and a valid price.
 function specOf(v: unknown): Obj | null {
@@ -148,9 +149,12 @@ function findNodes(root: unknown): Found {
       for (let i = node.length - 1; i >= 0; i--) stack.push([node[i], depth + 1]);
     } else if (isObj(node)) {
       const id = own(node, '@id');
-      // An object whose only key is @id is a reference, not a node.
-      if (typeof id === 'string' && !ids.has(id) && Object.keys(node).length > 1) ids.set(id, node);
-      if (hasType(node, 'Product') || hasType(node, 'ProductGroup')) nodes.push(node);
+      // An object with only @id, @type and @context keys is a reference, not a node.
+      const isRef = Object.keys(node).every((k) => REF_KEYS.has(k));
+      if (!isRef) {
+        if (typeof id === 'string' && !ids.has(id)) ids.set(id, node);
+        if (hasType(node, 'Product') || hasType(node, 'ProductGroup')) nodes.push(node);
+      }
       stack.push([own(node, 'mainEntity'), depth + 1]);
       stack.push([own(node, '@graph'), depth + 1]);
     }
