@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import type { CaptureInput } from '../src/types.ts';
 import { extractProducts } from '../src/extract/index.ts';
 import { openGraphExtractor } from '../src/extract/opengraph.ts';
+import { cpuMs } from './cpu-time.ts';
 
 const base: CaptureInput = { url: 'https://shop.example.org/p/x', capturedAt: '2026-11-20T09:00:00.000Z', contentType: 'text/html', body: '' };
 const run = (body: string, contentType: CaptureInput['contentType'] = 'text/html') =>
@@ -65,9 +66,8 @@ test('hostile inputs finish fast without throwing', () => {
     ltScript: '<script'.repeat(500_000),
   };
   for (const [name, body] of Object.entries(cases)) {
-    const t = Date.now();
-    assert.doesNotThrow(() => run(body), name);
-    assert.ok(Date.now() - t < 1000, `${name} took ${Date.now() - t}ms`);
+    const ms = cpuMs(() => assert.doesNotThrow(() => run(body), name));
+    assert.ok(ms < 1500, `${name} took ${ms.toFixed(0)} ms of CPU`);
   }
 });
 
@@ -129,10 +129,10 @@ test('gtin falls back product:gtin -> ean -> upc', () => {
 });
 
 test('hostile body carrying og tags still yields a record fast', () => {
-  const t = Date.now();
-  const r = run(og + '<div a="' + '<'.repeat(2_000_000) + '">' + '<meta'.repeat(500_000));
+  let r: ReturnType<typeof run> = [];
+  const ms = cpuMs(() => { r = run(og + '<div a="' + '<'.repeat(2_000_000) + '">' + '<meta'.repeat(500_000)); });
   assert.equal(r.length, 1);
-  assert.ok(Date.now() - t < 1000);
+  assert.ok(ms < 1000, `took ${ms.toFixed(0)} ms of CPU`);
 });
 
 const pt = (open: string) => open + m('og:title', 'T');

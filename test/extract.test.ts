@@ -5,6 +5,7 @@ import type { CaptureInput } from '../src/types.ts';
 import { extractProducts } from '../src/extract/index.ts';
 import { jsonLdExtractor } from '../src/extract/jsonld.ts';
 import { ValidationError } from '../src/validate.ts';
+import { cpuMs } from './cpu-time.ts';
 
 const load = (file: string, url: string, capturedAt: string, contentType: CaptureInput['contentType']): CaptureInput => ({
   url, capturedAt, contentType, body: readFileSync(new URL(`../fixtures/${file}`, import.meta.url), 'utf8'),
@@ -75,9 +76,8 @@ const ld = (json: unknown, attrs = 'type="application/ld+json"'): string => `<sc
 const PRODUCT = { '@type': 'Product', name: 'P' };
 
 function timed(fn: () => unknown): void {
-  const t0 = performance.now();
-  fn();
-  assert.ok(performance.now() - t0 < 1000, 'took over 1000 ms');
+  const ms = cpuMs(fn);
+  assert.ok(ms < 1000, `took ${ms.toFixed(0)} ms of CPU`);
 }
 
 test('hostile nesting does not throw', () => {

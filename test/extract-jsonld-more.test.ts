@@ -5,6 +5,7 @@ import type { CaptureInput } from '../src/types.ts';
 import { extractProducts } from '../src/extract/index.ts';
 import { jsonLdExtractor } from '../src/extract/jsonld.ts';
 import { validateProductRecord } from '../src/validate.ts';
+import { cpuMs } from './cpu-time.ts';
 
 const base: CaptureInput = { url: 'https://shop.example.org/p/x', capturedAt: '2026-11-20T09:00:00.000Z', contentType: 'application/json', body: '' };
 const run = (json: unknown) => {
@@ -132,9 +133,8 @@ test('many products pointing at one group with many images stay linear', () => {
   const image = Array.from({ length: 3000 }, (_, i) => `/i${i}.jpg`);
   const nodes = Array.from({ length: 3000 }, () => ({ '@type': 'Product', isVariantOf: { '@id': 'g' } }));
   const body = JSON.stringify({ '@graph': [{ '@type': 'ProductGroup', '@id': 'g', image }, ...nodes] });
-  const t0 = performance.now();
-  jsonLdExtractor.extract({ ...base, body });
-  assert.ok(performance.now() - t0 < 500);
+  const ms = cpuMs(() => jsonLdExtractor.extract({ ...base, body }));
+  assert.ok(ms < 500, `took ${ms.toFixed(0)} ms of CPU`);
 });
 
 test('hasVariant capped at 100 items', () => {

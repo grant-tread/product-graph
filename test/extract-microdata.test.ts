@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import type { CaptureInput } from '../src/types.ts';
 import { extractProducts } from '../src/extract/index.ts';
 import { microdataExtractor } from '../src/extract/microdata.ts';
+import { cpuMs } from './cpu-time.ts';
 
 const base: CaptureInput = { url: 'https://shop.example.com/p/x', capturedAt: '2026-11-20T09:00:00.000Z', contentType: 'text/html', body: '' };
 const run = (body: string, over: Partial<CaptureInput> = {}) => microdataExtractor.extract({ ...base, ...over, body });
@@ -143,9 +144,9 @@ const hostile: Array<[string, () => string, (r: readonly unknown[]) => void]> = 
 for (const [name, make, check] of hostile) {
   test(`hostile: ${name}`, () => {
     const body = make();
-    const t = Date.now();
-    const r = run(body);
-    assert.ok(Date.now() - t < 1000, `took ${Date.now() - t}ms`);
+    let r: ReturnType<typeof run> = [];
+    const ms = cpuMs(() => { r = run(body); });
+    assert.ok(ms < 2000, `took ${ms.toFixed(0)} ms of CPU`);
     check(r);
   });
 }

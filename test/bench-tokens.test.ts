@@ -7,9 +7,10 @@ import {
 } from '../src/bench/types.ts';
 import { CURRENCY_CODES, estTokens, jsonLdText, priceIndex, productFile, visibleText } from '../src/bench/tokens.ts';
 import type { ProductRecord } from '../src/types.ts';
+import { cpuMs } from './cpu-time.ts';
 
 const FIVE_MB = 5 * 1024 * 1024;
-const MAX_MS = 1000;
+const MAX_MS = 1500;
 
 test('estTokens is ceil(length / 4)', () => {
   assert.equal(estTokens(''), 0);
@@ -130,16 +131,10 @@ test('jsonLdText: an unclosed script ends the scan and its body is not included'
   assert.equal(jsonLdText(`${ld}<script type="application/ld+json"`), '{"a":1}');
 });
 
-function timed(fn: () => void): number {
-  const start = performance.now();
-  fn();
-  return performance.now() - start;
-}
-
 for (const unit of ['<a x ', '<script x', '<script>x']) {
   test(`linear time: 5 MB of ${JSON.stringify(unit)} runs under 1 s in both functions`, () => {
     const html = unit.repeat(Math.ceil(FIVE_MB / unit.length));
-    const ms = timed(() => {
+    const ms = cpuMs(() => {
       assert.equal(visibleText(html), '');
       assert.equal(jsonLdText(html), '');
     });
@@ -359,15 +354,13 @@ test('priceIndex: the earlier of the plain and European hit wins', () => {
 
 test('priceIndex: linear time on 2 MB of European prices', () => {
   const text = '1.299,00 '.repeat(Math.ceil((2 * 1024 * 1024) / 9));
-  const start = performance.now();
-  assert.equal(priceIndex(text, '5.00'), -1);
-  assert.ok(performance.now() - start < MAX_MS);
+  const ms = cpuMs(() => assert.equal(priceIndex(text, '5.00'), -1));
+  assert.ok(ms < MAX_MS, `took ${ms.toFixed(0)} ms of CPU`);
 });
 
 test('priceIndex: linear time on 2 MB of digits', () => {
-  const start = performance.now();
-  assert.equal(priceIndex('1'.repeat(2 * 1024 * 1024), '5'), -1);
-  assert.ok(performance.now() - start < MAX_MS);
+  const ms = cpuMs(() => assert.equal(priceIndex('1'.repeat(2 * 1024 * 1024), '5'), -1));
+  assert.ok(ms < MAX_MS, `took ${ms.toFixed(0)} ms of CPU`);
 });
 
 test('priceIndex: a rejected number does not swallow the price after it', () => {

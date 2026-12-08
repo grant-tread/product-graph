@@ -9,6 +9,7 @@ import { buildLocalGraph } from '../src/graph/build.ts';
 import { ValidationError } from '../src/validate.ts';
 import type { LocalGraph, ProductRecord } from '../src/types.ts';
 import { tempDir } from './temp-dir.ts';
+import { cpuMs } from './cpu-time.ts';
 
 const G = 'product:gtin:04006381333931';
 const M = 'product:mpn:lumina:atl-100';
@@ -142,9 +143,8 @@ test('5000 CaptureEvents merge in linear time', () => {
     id: `capture:${i}`, type: 'CaptureEvent' as const,
     props: { capturedAt: T1, extractor: 'jsonld', record: rec({ gtin: '04006381333931', sku: `S${i}` }) as never },
   }));
-  const t0 = Date.now();
-  st.merge({ version: 1, capturedAt: T1, sourceUrl: 'https://shop.example.com/', nodes, edges: [] });
-  assert.ok(Date.now() - t0 < 2000);
+  const ms = cpuMs(() => st.merge({ version: 1, capturedAt: T1, sourceUrl: 'https://shop.example.com/', nodes, edges: [] }));
+  assert.ok(ms < 2000, `took ${ms.toFixed(0)} ms of CPU`);
   assert.equal(st.linksTo!(G, 1000).length, 1000);
   st.close();
 });

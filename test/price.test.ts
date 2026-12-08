@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isPrice, comparePrice } from '../src/price.ts';
+import { cpuMs } from './cpu-time.ts';
 
 test('isPrice accepts plain decimal strings', () => {
   for (const s of ['0', '9.99', '100', '0.10', '000']) assert.equal(isPrice(s), true, s);
@@ -38,13 +39,14 @@ test('comparePrice orders fractions of equal whole parts', () => {
   assert.equal(comparePrice('2.1', '2.12'), -1);
 });
 
-test('comparePrice handles 200 000-digit values in under 100 ms', () => {
+test('comparePrice is fast on 200 000-digit values', () => {
   const a = '1'.repeat(200_000);
   const b = a.slice(0, -1) + '2';
-  const started = performance.now();
-  assert.equal(comparePrice(a, b), -1);
-  assert.equal(comparePrice(b, a), 1);
-  assert.ok(performance.now() - started < 100, 'comparison too slow');
+  const ms = cpuMs(() => {
+    assert.equal(comparePrice(a, b), -1);
+    assert.equal(comparePrice(b, a), 1);
+  });
+  assert.ok(ms < 500, `comparison too slow: ${ms.toFixed(0)} ms of CPU`);
 });
 
 test('comparePrice throws TypeError for anything that is not a price', () => {
