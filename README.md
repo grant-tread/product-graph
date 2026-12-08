@@ -371,7 +371,7 @@ known-wrong value does. Matches are whole numbers or words, case-insensitive.
 - D's misses (measured on the shipped catalog) have two sources. Open Graph pages carry no GTIN and drop out of
   the graph: 7 price tasks, 7 availability tasks and 6 compare tasks. Broken pages: 3 price tasks and 3 compare
   tasks, where D returns the stale price.
-- A price glued to a currency code, such as `USD59.00`, is not found. Planned for a later iteration.
+- A price glued to an ISO 4217 currency code in capitals, such as `USD59.00`, is found. Other letters glued in front (`SKU59`, `usd59`) still disqualify it. `TOP59` and `ALL59` count, because TOP and ALL are currency codes.
 - Arm C skips JSON-LD inside comments or `<template>` elements, or after an unclosed `<svg>` or `<style>`, while
   the extractor still reads it, so C can differ from P and D on such pages.
 - Visible text keeps `<title>` text and treats `<textarea>` as an ordinary tag, and

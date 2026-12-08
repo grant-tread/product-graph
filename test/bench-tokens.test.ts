@@ -5,7 +5,7 @@ import {
   ARM_IDS, AUDIT_DEFAULT_CAPTURED_AT, AVAILABILITY_TEXT, CHECKS, PROFILES, STATUS_SCORE, TASK_FAMILIES,
   TOKEN_THRESHOLDS,
 } from '../src/bench/types.ts';
-import { estTokens, jsonLdText, priceIndex, productFile, visibleText } from '../src/bench/tokens.ts';
+import { CURRENCY_CODES, estTokens, jsonLdText, priceIndex, productFile, visibleText } from '../src/bench/tokens.ts';
 import type { ProductRecord } from '../src/types.ts';
 
 const FIVE_MB = 5 * 1024 * 1024;
@@ -305,4 +305,28 @@ test('S1 constants equal the contract values; the CHECKS ids pin the CheckId uni
   assert.deepEqual(PROFILES, ['jsonld', 'microdata', 'og', 'bloated', 'broken']);
   assert.deepEqual(AVAILABILITY_TEXT, { InStock: 'In stock', OutOfStock: 'Out of stock', PreOrder: 'Pre-order' });
   assert.equal(AUDIT_DEFAULT_CAPTURED_AT, '2000-01-01T00:00:00.000Z');
+});
+
+test('priceIndex: a price glued to an ISO currency code in capitals is found', () => {
+  for (const t of ['USD59.00', '(EUR59.00)', '-CHF59.00', 'Price:JPY59.00', 'TOP59.00', 'ALL59.00', 'TRY59.00']) {
+    assert.equal(priceIndex(t, '59.00'), t.indexOf('59'), t);
+  }
+  assert.equal(priceIndex('USD1,299.00', '1299.00'), 3);
+});
+
+test('priceIndex: letters, digits or lowercase codes glued in front still disqualify', () => {
+  const no = ['usd59.00', 'Usd59.00', 'XUSD59.00', 'éUSD59.00', '𝐀USD59.00', '1USD59.00', 'SKU59.00', 'EAN59.00',
+    'MPN59.00', 'A59.00', 'US59.00', '𝐀59.00', 'USD59.001', 'USD59.00,5', 'USD159.00'];
+  for (const t of no) assert.equal(priceIndex(t, '59.00'), -1, t);
+  assert.equal(priceIndex('𝐀59', '59'), -1);
+});
+
+test('CURRENCY_CODES is the full ISO 4217 list the runtime knows', () => {
+  assert.deepEqual(CURRENCY_CODES, new Set(Intl.supportedValuesOf('currency')));
+  assert.equal(priceIndex('GBP59.00', '59.00'), 3);
+});
+
+test('priceIndex: a space is not a decimal or thousands separator', () => {
+  assert.equal(priceIndex('1 59', '59'), 2);
+  assert.equal(priceIndex('59 1', '59'), 0);
 });
