@@ -377,6 +377,7 @@ test('manifest validation gives the specific message', () => {
   }
 });
 
+// Hardcoded on purpose: an independent copy catches a key dropped from src, which importing it would not.
 const EXPECTED_STRING_KEYS = ['name', 'brand', 'gtin', 'mpn', 'sku', 'priceCurrency', 'availability'];
 
 test('every expected string key: a value is accepted, empty and wrong types give 2, with that key', () => {
@@ -412,6 +413,7 @@ test('page-level failures give their messages', () => {
   rejects(audit(setup({ 'a.html': PRODUCT }, { pages: [entry('a.html')] }), '--manifest', '/nonexistent-pg-manifest.json'), /manifest not found or unreadable/);
 });
 
+// Hardcoded on purpose: an independent copy catches a status dropped from src, which importing it would not.
 const STATUS_LIST = ['pass', 'warn', 'fail', 'skip', 'info'];
 
 test('baseline: each status is accepted; an unknown one gives 2 with the check message', () => {
@@ -460,9 +462,28 @@ test('baseline site list exactly as long as the checks is accepted, one longer i
 
 test('a failing competitor page alone never fails the run; own pages stay clean', () => {
   const dir = setup({ 'a.html': PRODUCT, 'c.html': NO_PRODUCT }, { pages: [entry('a.html'), entry('c.html', { role: 'competitor' })] });
-  const j = JSON.parse(audit(dir, '--format', 'json').stdout);
+  const run = audit(dir, '--format', 'json');
+  assert.equal(run.status, 0, run.stderr);
+  const j = JSON.parse(run.stdout);
   assert.ok(j.pages[1].checks.some((c: any) => c.status === 'fail'), 'competitor has a failing check');
   assert.ok(!j.site.some((c: any) => c.status === 'fail'), 'no site fail');
+  // Only own pages are scored (S3/S4): the own page passes every scored check, so weighted == total and the score is 100.
+  assert.equal(j.score, 100);
+  // A baseline equal to the current report: nothing may regress.
+  const same = audit(dir, '--format', 'json', '--baseline', baselineFor(dir, () => {}));
+  assert.equal(same.status, 0);
+  assert.deepEqual(JSON.parse(same.stdout).regressions, []);
+  // --min-score 100 passes only if the competitor's fail did not lower the score; without a minimum the score cannot fail the run.
+  assert.equal(audit(dir, '--min-score', '100').status, 0);
+});
+
+test('two own pages: one failing check fails the run even though the other passes', () => {
+  const dir = setup({ 'a.html': PRODUCT, 'b.html': NO_PRODUCT }, { pages: [entry('a.html'), entry('b.html', { url: 'https://shop.example.com/p/y' })] });
+  const j = JSON.parse(audit(dir, '--format', 'json').stdout);
+  assert.ok(!j.pages[0].checks.some((c: any) => c.status === 'fail'), 'first own page passes');
+  assert.ok(j.pages[1].checks.some((c: any) => c.status === 'fail'), 'second own page fails');
+  assert.ok(!j.site.some((c: any) => c.status === 'fail'), 'no site fail');
   assert.deepEqual(j.regressions, []);
-  assert.equal(audit(dir, '--min-score', '0').status, 0);
+  assert.ok(j.score > 1, `score ${j.score} stays above --min-score`);
+  assert.equal(audit(dir, '--min-score', '1').status, 1); // only the own-page fail can cause this
 });
