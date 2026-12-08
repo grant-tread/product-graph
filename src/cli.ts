@@ -15,6 +15,7 @@ import { getProduct, searchProducts, priceHistory } from './query.ts';
 import type { CaptureInput } from './types.ts';
 import { AuditInputError, runAudit } from './audit/run.ts';
 import { renderJson, renderText } from './audit/report.ts';
+import { renderBenchJson, renderBenchText, runBench } from './bench/run.ts';
 
 class UsageError extends Error {}
 
@@ -36,6 +37,7 @@ const USAGE = `usage:
   search <text> [--db <path>]
   history <productId> [--db <path>]
   audit <dir> [--manifest <file>] [--baseline <file>] [--min-score <0-100>] [--format text|json]
+  bench [--format text|json]
   mcp [--db <path>]
   mcp-http [--db <path>] [--host <ip>] [--port <n>]   (token: PRODUCT_GRAPH_HTTP_TOKEN)`;
 const MCP_DONE = Symbol('mcp-done'); // run() result meaning "stdout already used by the server"
@@ -193,6 +195,13 @@ export function run(argv: readonly string[]): unknown {
       // Anything else is a bug or a race, never "the audit found problems": exit 2, no paths in the message.
       throw new UsageError(`audit: ${e instanceof AuditInputError ? e.message : `internal error (${e instanceof Error ? e.name : 'Error'})`}`);
     }
+  }
+  if (cmd === 'bench') {
+    if (args.length !== 0) throw new UsageError('bench: takes no arguments');
+    const format = values.format ?? 'text';
+    if (format !== 'text' && format !== 'json') throw new UsageError('bench: --format must be text or json');
+    const { rows } = runBench();
+    return new TextOutput(format === 'json' ? renderBenchJson(rows) : renderBenchText(rows), 0);
   }
   if (cmd === 'merge' || cmd === 'get' || cmd === 'search' || cmd === 'history') {
     if (cmd === 'merge' ? args.length < 1 : args.length !== 1) {
