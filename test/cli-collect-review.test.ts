@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { run } from '../src/cli.ts';
 import { tempDir } from './temp-dir.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -63,52 +64,61 @@ test('collect exits 0 when nothing is skipped', () => {
   assert.ok(existsSync(join(dir, 'audit.json')));
 });
 
-test('collect maps unusable input to exit 2 without a stack', () => {
+/** A folder whose audit.json is valid and whose page audits, so only the argument under test can fail. */
+function validDir(): string {
   const dir = tempDir('pg-cr-');
-  const r = cli('collect', dir, '--list', join(dir, 'missing.txt'));
-  assert.equal(r.status, 2);
-  assert.match(errorLine(r.stderr), /^error: collect: /);
-  assert.equal(r.stdout, '');
-});
-
-test('review maps a bad review file to exit 2', () => {
-  const dir = tempDir('pg-cr-');
-  copyFileSync(join(ROOT, 'fixtures/jsonld-aggregate.html'), join(dir, 'a.html'));
+  copyFileSync(join(ROOT, 'fixtures/no-product.html'), join(dir, 'a.html'));
   writeFileSync(join(dir, 'audit.json'), JSON.stringify({ pages: [{ file: 'a.html', url: 'https://s.example.com/p', role: 'own' }] }));
-  writeFileSync(join(dir, 'mine.json'), '{not json');
-  assert.equal(cli('review', dir).status, 0, 'the default review.json is absent, so --review is what is read below');
-  const r = cli('review', dir, '--review', join(dir, 'mine.json'));
+  return dir;
+}
+const usage = (args: string[], message: RegExp): void => assert.throws(() => run(args), message, args.join(' '));
+
+test('the usage text lists collect and review', () => {
+  const r = cli('collect', validDir());
   assert.equal(r.status, 2);
-  assert.match(errorLine(r.stderr), /^error: review: /);
+  assert.match(r.stderr, /^ {2}collect <dir> --list <file>$/m);
+  assert.match(r.stderr, /^ {2}review <dir> \[--review <file>\] \[--write\] \[--format text\|json\]$/m);
 });
 
-test('usage errors exit 2', () => {
-  const dir = tempDir('pg-cr-');
-  for (const args of [
-    ['collect', dir],
-    ['collect', '--list', 'x'],
-    ['collect', dir, '--list', 'x', '--format', 'json'],
-    ['review'],
-    ['review', dir, '--format', 'xml'],
-    ['review', dir, '--list', 'x'],
-    ['review', dir, '--db', 'x'],
-    ['collect', dir, '--list', 'x', '--write'],
-  ]) {
-    const r = cli(...args);
-    assert.equal(r.status, 2, args.join(' '));
-    assert.match(errorLine(r.stderr), /^error: /, args.join(' '));
-  }
+test('usage errors name the problem', () => {
+  const dir = validDir();
+  usage(['collect', dir], /^Error: collect: --list is required$/);
+  usage(['collect', dir, 'other', '--list', 'x'], /^Error: collect: expected one directory$/);
+  usage(['review'], /^Error: review: expected one directory$/);
+  usage(['review', dir, '--format', 'xml'], /^Error: review: --format must be text or json$/);
+  usage(['collect', dir, '--list', 'x', '--db', 'x'], /^Error: collect: --db is not accepted$/);
+  usage(['review', dir, '--db', 'x'], /^Error: review: --db is not accepted$/);
+  usage(['collect', dir, '--list', 'x', '--format', 'json'], /^Error: collect: --format is only for audit, bench and review$/);
+  usage(['collect', dir, '--list', 'x', '--write'], /^Error: collect: --write is only for review$/);
+  usage(['collect', dir, '--list', 'x', '--review', 'x'], /^Error: collect: --review is only for review$/);
+  usage(['review', dir, '--list', 'x'], /^Error: review: --list is only for collect$/);
+  usage(['audit', dir, '--list', 'x'], /^Error: audit: --list is only for collect$/);
+  usage(['audit', dir, '--review', 'x'], /^Error: audit: --review is only for review$/);
+  usage(['bench', '--write'], /^Error: bench: --write is only for review$/);
 });
 
-test('new flags are refused on other commands', () => {
-  const dir = tempDir('pg-cr-');
-  for (const [args, flag] of [
-    [['audit', dir, '--list', 'x'], '--list'],
-    [['bench', '--write'], '--write'],
-    [['audit', dir, '--review', 'x'], '--review'],
-  ] as const) {
-    const r = cli(...args);
-    assert.equal(r.status, 2);
-    assert.ok(errorLine(r.stderr).includes(flag), errorLine(r.stderr));
-  }
+test('review reads the file given with --review and only writes with --write', () => {
+  const dir = validDir();
+  const other = join(dir, 'mine.json');
+  writeFileSync(other, '{"version":1,"findings":[]}');
+  const out = run(['review', dir, '--review', other, '--format', 'json']) as { text: string };
+  assert.equal(JSON.parse(out.text).stale, 0);
+  assert.equal(existsSync(join(dir, 'review.json')), false, 'plain review writes nothing');
+  run(['review', dir, '--write']);
+  const before = readFileSync(join(dir, 'review.json'), 'utf8');
+  writeFileSync(join(dir, 'review.json'), `${before}\n`);
+  run(['review', dir]);
+  assert.equal(readFileSync(join(dir, 'review.json'), 'utf8'), `${before}\n`, 'plain review leaves the file byte-identical');
+  writeFileSync(other, '{not json');
+  usage(['review', dir, '--review', other], /^Error: review: review file is not valid JSON$/);
+});
+
+test('an AuditInputError prints its own message', async () => {
+  const dir = validDir();
+  const big = join(dir, 'big.txt');
+  writeFileSync(big, 'x'.repeat(1024 * 1024 + 1));
+  await assert.rejects(run(['collect', dir, '--list', big]) as Promise<unknown>, /^Error: collect: list is larger than 1048576 bytes$/);
+  await assert.rejects(run(['collect', dir, '--list', join(dir, 'nope.txt')]) as Promise<unknown>, /^Error: collect: list not found or unreadable$/);
+  writeFileSync(join(dir, 'review.json'), '{"version":2,"findings":[]}');
+  usage(['review', dir], /^Error: review: review file version must be 1$/);
 });
