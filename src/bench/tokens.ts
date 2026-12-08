@@ -21,7 +21,7 @@ const CLOSE_RE: { readonly [name: string]: RegExp } = {
 const LD_TYPE_RE = /\stype\s*=\s*(?:"application\/ld\+json"|'application\/ld\+json'|application\/ld\+json(?![^\s>/]))/i;
 const NUMBER_RE = /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g;
 // European formats: `1.299,00`, `1 299,00`, `1.299`, `59,00`. Space means U+0020 only (visibleText collapses the rest).
-const EURO_NUMBER_RE = /\d{1,3}(?:[. ]\d{3})+(?:,\d{1,2})?|\d+,\d{1,2}/g;
+const EURO_NUMBER_RE = /(?<!\d)(?:\d{1,3}(?:[. ]\d{3})+(?:,\d{1,2})?|\d+,\d{1,2})/g;
 const DIGIT_RE = /[0-9]/;
 const LETTER_OR_DIGIT_END_RE = /[\p{L}\p{N}]$/u;
 /** ISO 4217 codes, fixed at load: a price glued to one (`USD59.00`) is still a standalone price. */

@@ -363,3 +363,23 @@ test('priceIndex: linear time on 2 MB of European prices', () => {
   assert.equal(priceIndex(text, '5.00'), -1);
   assert.ok(performance.now() - start < MAX_MS);
 });
+
+test('priceIndex: linear time on 2 MB of digits', () => {
+  const start = performance.now();
+  assert.equal(priceIndex('1'.repeat(2 * 1024 * 1024), '5'), -1);
+  assert.ok(performance.now() - start < MAX_MS);
+});
+
+test('priceIndex: a rejected number does not swallow the price after it', () => {
+  assert.equal(priceIndex('EAN 4006381333931 129,00 €', '129'), 18);
+  assert.equal(priceIndex('Modelljahr 2024 129,00 €', '129'), 16);
+  assert.equal(priceIndex('Art. 12345 129,00 €', '129'), 11);
+});
+
+test('priceIndex: European boundary rows', () => {
+  assert.equal(priceIndex('1299,00 €', '1299'), 0);
+  assert.equal(priceIndex('1.299,9 €', '1299.90'), 0);
+  assert.equal(priceIndex('1234.567', '1234567'), -1);
+  assert.equal(priceIndex('1.29,00', '129'), -1);
+  assert.equal(priceIndex('1.2990,00', '12990'), -1);
+});
