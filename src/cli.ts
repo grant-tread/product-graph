@@ -15,6 +15,7 @@ import { getProduct, searchProducts, priceHistory } from './query.ts';
 import type { CaptureInput } from './types.ts';
 import { AuditInputError, runAudit } from './audit/run.ts';
 import { renderJson, renderText } from './audit/report.ts';
+import { benchOutput } from './bench/run.ts';
 
 class UsageError extends Error {}
 
@@ -36,6 +37,7 @@ const USAGE = `usage:
   search <text> [--db <path>]
   history <productId> [--db <path>]
   audit <dir> [--manifest <file>] [--baseline <file>] [--min-score <0-100>] [--format text|json]
+  bench [--format text|json]
   mcp [--db <path>]
   mcp-http [--db <path>] [--host <ip>] [--port <n>]   (token: PRODUCT_GRAPH_HTTP_TOKEN)`;
 const MCP_DONE = Symbol('mcp-done'); // run() result meaning "stdout already used by the server"
@@ -153,6 +155,8 @@ export function run(argv: readonly string[]): unknown {
   const auditOnly = (['manifest', 'baseline', 'min-score'] as const).find((k) => values[k] !== undefined);
   if (auditOnly && cmd !== 'audit') throw new UsageError(`${cmd ?? 'command'}: --${auditOnly} is only for audit`);
   if (values.format !== undefined && cmd !== 'audit' && cmd !== 'bench') throw new UsageError(`${cmd ?? 'command'}: --format is only for audit and bench`);
+  const foreign = (['db', 'url', 'at', 'out', 'host', 'port'] as const).find((k) => values[k] !== undefined);
+  if (foreign && (cmd === 'audit' || cmd === 'bench')) throw new UsageError(`${cmd}: --${foreign} is not accepted`);
   if (cmd === 'capture') {
     if (args.length !== 1) throw new UsageError('capture: expected one file');
     return capture(args[0]!, values.url, values.at, values.out ?? 'data/graphs');
@@ -192,6 +196,16 @@ export function run(argv: readonly string[]): unknown {
       if (e instanceof UsageError) throw e;
       // Anything else is a bug or a race, never "the audit found problems": exit 2, no paths in the message.
       throw new UsageError(`audit: ${e instanceof AuditInputError ? e.message : `internal error (${e instanceof Error ? e.name : 'Error'})`}`);
+    }
+  }
+  if (cmd === 'bench') {
+    if (args.length !== 0) throw new UsageError('bench: takes no arguments');
+    const format = values.format ?? 'text';
+    if (format !== 'text' && format !== 'json') throw new UsageError('bench: --format must be text or json');
+    try {
+      return new TextOutput(benchOutput(format), 0);
+    } catch (e) {
+      throw new UsageError((e as Error).message);
     }
   }
   if (cmd === 'merge' || cmd === 'get' || cmd === 'search' || cmd === 'history') {
