@@ -66,6 +66,34 @@ test('jsonld: first usable key is found past several unusable ones', () => {
   assert.equal(jsonld([['gtin', ''], ['gtin14', ' '], ['gtin13', 'x'], ['gtin12', '036000291452']]), '00036000291452');
 });
 
+test('microdata: gtin12 and gtin8 are reached after unusable earlier keys', () => {
+  assert.equal(microdata([['gtin', ''], ['gtin14', '12'], ['gtin13', 'x'], ['gtin12', '036000291452']]), '00036000291452');
+  assert.equal(microdata([['gtin', ''], ['gtin14', '12'], ['gtin13', 'x'], ['gtin12', '1'], ['gtin8', '12345670']]), '00000012345670');
+});
+
+test('microdata: only the first itemprop value of a key counts', () => {
+  assert.equal(microdata([['gtin', '123'], ['gtin', GOOD], ['gtin13', '4006381333931']]), OTHER_OUT);
+});
+
+const hostile: ReadonlyArray<readonly [string, unknown]> = [
+  ['-0', -0], ['NaN', NaN], ['true', true], ['array with object', ['4006381333931', { a: 1 }]],
+];
+for (const [label, value] of hostile) {
+  test(`jsonld: ${label} in gtin falls through to gtin13`, () => {
+    assert.equal(jsonld([['gtin', value], ['gtin13', GOOD]]), GOOD_OUT);
+  });
+}
+
+test('jsonld: a numeric gtin wins over a later key', () => {
+  assert.equal(jsonld([['gtin', 4006381333931], ['gtin13', GOOD]]), OTHER_OUT);
+});
+
+test('jsonld: a gtin under __proto__ is not used', () => {
+  const body = `{"@type":"Product","name":"A","__proto__":{"gtin":"4006381333931"},"gtin13":"${GOOD}"}`;
+  const [r] = jsonLdExtractor.extract({ url, capturedAt: at, contentType: 'application/json', body } as CaptureInput);
+  assert.equal(r!.gtin, GOOD_OUT);
+});
+
 test('opengraph: later keys in order, upc last', () => {
   assert.equal(og([['product:gtin', ''], ['product:ean', ''], ['product:upc', '036000291452']]), '00036000291452');
 });
