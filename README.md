@@ -28,6 +28,8 @@ node src/cli.ts get <productId> [--db <path>]
 node src/cli.ts search <text> [--db <path>]
 node src/cli.ts history <productId> [--db <path>]
 node src/cli.ts mcp [--db <path>]
+node src/cli.ts audit <dir> [--manifest <file>] [--baseline <file>] [--min-score <0-100>] [--format text|json]
+node src/cli.ts bench [--format text|json]
 ```
 
 - `capture` writes one `<capture hash>.graph.json` per product (default `--out data/graphs`,
@@ -182,6 +184,199 @@ claude mcp add --transport http product-graph http://127.0.0.1:3920/mcp --header
 Limits: no TLS (put a reverse proxy in front for anything off loopback); a static bearer token will not
 satisfy hosted connectors that expect OAuth; do not expose a token-less loopback server
 through a tunnel.
+
+## audit
+
+```sh
+node src/cli.ts audit <dir> [--manifest <file>] [--baseline <file>] [--min-score <0-100>] [--format text|json]
+```
+
+An offline CI check of saved product pages: "unit tests for your product-page template". It runs the
+extractors on each page and grades what an agent that does not render JavaScript sees, against your own
+truth. No network. Real shop pages never go in this repo: keep them in a gitignored `corpus/` (it is in
+`.gitignore`).
+
+### Manifest
+
+`<dir>/audit.json` (or `--manifest <file>`). Only the key `pages` is allowed, with 1 to 10,000 entries and at
+least one `own` page.
+
+```json
+{
+  "pages": [
+    {
+      "file": "shop-a-kettle.html",
+      "url": "https://shop-a.example.com/p/kettle",
+      "capturedAt": "2026-12-01T10:00:00.000Z",
+      "role": "own",
+      "expected": { "name": "Brewline Electric Kettle", "gtin": "4006381333948", "price": "59.00",
+                    "priceCurrency": "USD", "availability": "InStock", "variants": 1 }
+    },
+    { "file": "shop-b-kettle.html", "url": "https://shop-b.example.org/kettle", "role": "competitor" }
+  ]
+}
+```
+
+- `file`: relative path ending `.html`, no control or bidi characters, no duplicates. `url`: absolute http(s).
+- `capturedAt`: optional ISO 8601 with milliseconds. `role`: `own` or `competitor`.
+- `expected` (optional): `name`, `brand`, `gtin`, `mpn`, `sku`, `price`, `priceCurrency`, `availability`
+  (non-empty strings; `price` like `59.00`), and `variants` (positive integer).
+
+`fixtures/audit-manifest.json` is a working example over the three kettle fixtures.
+
+### Checks
+
+Page checks run on every page. Only `own` pages are scored; competitor pages are reported but not scored.
+
+| id | weight | rule |
+|---|---|---|
+| `extract.found` | 3 | pass if at least one product is found, else fail |
+| `identity.key` | 3 | strongest id of the first product: gtin pass, mpn or sku warn, url fail; skip if no product |
+| `identity.gtin` | 1 | pass if the GS1 check digit is right, else fail; skip if no gtin |
+| `offer.price` | 3 | pass if the product has an offer with a price, else fail |
+| `offer.availability` | 2 | pass if every offer states availability, warn if some, fail if none |
+| `sources.agree` | 3 | each extractor that finds a product is compared with the first one on price, currency, gtin, availability: fail if price, currency or gtin differ, warn if only availability differs; skip with fewer than two sources. A price equal to any record's price of the first source is not a difference, because variant pages list one record per variant and Open Graph shows the default one |
+| `text.price` | 2 | pass if the price appears in the visible text (found by number, `159.00` is not `59.00`), else fail |
+| `truth.match` | 4 | compares the page with `expected`: fail if gtin, price, currency or availability differ, warn if name, brand, mpn or sku differ; skip without expected values |
+| `variants.count` | 2 | pass if the number of products equals `expected.variants`, else fail; skip without it |
+| `tokens.ratio` | 1 | visible-text tokens divided by product-file tokens: pass up to 10, warn up to 40, else fail |
+| `tokens.answerAt` | 1 | tokens of visible text before the price: pass up to 2,000, warn up to 8,000, else fail |
+| `site.identity` | 3 | across all pages: fail if one valid gtin is claimed with two brand+mpn keys (own page involved); warn if one brand+mpn has two gtins (often variants) or an own page has no key; else pass |
+| `site.pricePosition` | 0 | info only: for each own page, the lowest and highest competitor price for the same gtin and currency; skip if none |
+
+Tokens are estimated as text length divided by 4, rounded up. `skip` and `info` results are not scored.
+
+### Score
+
+`round(100 * sum(weight * s) / sum(weight))` over the scored checks of own pages plus the site checks,
+where s is 1 for pass, 0.5 for warn and 0 for fail. If nothing is scored the score is 100.
+
+### Exit codes
+
+- 0: clean.
+- 1: any own-page `fail`, any site `fail`, a score below `--min-score`, or any baseline regression.
+- 2: bad usage or input (unknown flag, bad manifest, missing page, file outside the dir, bad baseline), an
+  internal error (`audit: internal error (<name>)`), or a flag the command does not take. Nothing is
+  printed to stdout.
+
+`--manifest`, `--baseline` and `--min-score` belong to `audit` only; `--format` to `audit` and `bench`.
+
+### CI with a baseline
+
+```sh
+# once, on a known-good commit: save a JSON report as the baseline and commit it
+node src/cli.ts audit pages --format json > audit-baseline.json
+# on every change: compare against it
+node src/cli.ts audit pages --baseline audit-baseline.json --min-score 80
+```
+
+A regression is an own page check that got worse (pass, then warn, then fail) since the baseline, a page whose
+visible tokens grew by more than 10%, or a worse site check. Competitor pages are never diffed, so a
+competitor changing cannot fail your CI. Output is byte-identical between runs.
+
+### Trust model
+
+The manifest, the baseline and the pages are untrusted input.
+
+- Every read is bounded: manifest 1 MiB, baseline 64 MiB, pages 10 MiB, at most 10,000 entries. FIFOs, devices and
+  directories are rejected, never read.
+- Pages must resolve, by real path, inside `<dir>`; `..`, absolute paths and symlinks pointing out exit 2. The
+  default `<dir>/audit.json` is confined the same way. An explicit `--manifest` or `--baseline` path is the
+  operator's choice and is not confined.
+- Duplicate pages are detected by real path (`a.html` and `./a.html`, or `A.html` on a case-insensitive file system).
+- Pages are read, audited and dropped one at a time.
+- Known and accepted: a concurrent attacker swapping a parent directory while the audit runs, between the path check and the open.
+- Known and accepted: a `url` containing a newline is normalised by URL parsing; the JSON report stores it raw
+  and the text report never prints it.
+
+### Known and accepted limits
+
+- AggregateOffer pages often lack availability, so `offer.availability` fails, and `truth.match` compares the `lowPrice`.
+- `variants.count` sees at most 50 products (the extractor cap).
+- An offer without a currency is dropped by the extractor.
+- Names are trimmed, not whitespace-collapsed.
+- Manifest truth is matched to the first product on the page, not to a chosen variant.
+- No European decimal commas (`59,00`) in the price search.
+
+## bench
+
+```sh
+node src/cli.ts bench [--format text|json]
+```
+
+An offline harness over a synthetic catalog (`bench/catalog.json`, 3 shops, no real data). It renders the
+catalog into pages in five styles (JSON-LD, microdata, Open Graph only, bloated, broken), asks questions
+about them, and for each way of giving pages to an agent (an "arm") measures tokens read and whether the
+answer is in that context. No LLM and no network. It tests the harness, not the product claim.
+
+### Arms
+
+- A: the raw HTML.
+- B: the visible text, as a non-rendering agent sees it.
+- C: the JSON-LD blocks only.
+- R: lexical retrieval over all pages: 800-character windows of visible text, the top 5 by question-term overlap.
+- P: the product file (the extractor's records as compact JSON) per page.
+- D: today's graph query: pages merged into an in-memory graph, answered from `getProduct` / `compareOffers`.
+
+### Tasks
+
+Four families on the shipped catalog: price 30, availability 30, gtin 12, compare 12, 84 in all.
+
+### Output
+
+```
+arm tasks correct accuracy median_tokens total_tokens
+A      84      78    0.929           236       211202
+B      84      72    0.857            44       178817
+C      84      37    0.440           121         6878
+R      84      72    0.857           221        25388
+P      84      78    0.929           113        10770
+D      84      58    0.690           283        22271
+
+accuracy by family
+A  price 0.900 (30)  availability 1.000 (30)  gtin 1.000 (12)  compare 0.750 (12)
+B  price 1.000 (30)  availability 1.000 (30)  gtin 0.000 (12)  compare 1.000 (12)
+C  price 0.433 (30)  availability 0.533 (30)  gtin 0.667 (12)  compare 0.000 (12)
+R  price 1.000 (30)  availability 1.000 (30)  gtin 0.000 (12)  compare 1.000 (12)
+P  price 0.900 (30)  availability 1.000 (30)  gtin 1.000 (12)  compare 0.750 (12)
+D  price 0.667 (30)  availability 0.767 (30)  gtin 1.000 (12)  compare 0.250 (12)
+```
+
+The gaps mostly come from corpus design: Open Graph pages carry no GTIN, 3 pages are deliberately broken
+(stale JSON-LD price), and visible text never shows the GTIN. The table tests the harness; it is not evidence
+for a product claim.
+
+Columns: `arm` is the arm id; `tasks` the number of tasks asked; `correct` how many were graded correct;
+`accuracy` is correct divided by tasks, 3 decimals; `median_tokens` and `total_tokens` are the estimated tokens
+of the context given to the arm per task (median, and sum over all tasks). The header labels are right-aligned
+over their columns. Under `accuracy by family`, each arm has one line of entries `<family> <accuracy> (<tasks>)`,
+where the number in parentheses is the number of tasks in that family; a family with no tasks prints `-`.
+
+`--format json` prints `{"rows": [...]}`. Two runs are byte-identical. Any error exits 2 with `bench: internal error (<name>)`.
+
+### What it proves, and what it does not
+
+Grading is string presence: a task is correct when every expected value appears in the context and no
+known-wrong value does. Matches are whole numbers or words, case-insensitive.
+
+- A single-shop price or availability task counts as correct for an arm whose context also shows other shops'
+  values (R retrieves several pages, D returns every offer). It measures "the answer is in context and no
+  known-wrong value is", not attribution to the right shop.
+- Compare tasks grade that all offer prices are present, not which shop is cheapest. That is why R and B score 1.000 on compare.
+- Availability tasks have no distractors; they grade presence only.
+- Visible text never shows the GTIN, so B and R score 0 on gtin. That comes from the corpus design, not an arm bug.
+- A context that mixes a right value with a known-wrong one is graded wrong by design. A and P lose the
+  broken-page price tasks (3 each) and broken-page compare tasks (3 each) because the stale JSON-LD price is
+  the distractor. D loses those too: it returns the stale JSON-LD price.
+- D's misses (measured on the shipped catalog) have two sources. Open Graph pages carry no GTIN and drop out of
+  the graph: 7 price tasks, 7 availability tasks and 6 compare tasks. Broken pages: 3 price tasks and 3 compare
+  tasks, where D returns the stale price.
+- A price glued to a currency code, such as `USD59.00`, is not found. Planned for a later iteration.
+- Arm C skips JSON-LD inside comments or `<template>` elements, or after an unclosed `<svg>` or `<style>`, while
+  the extractor still reads it, so C can differ from P and D on such pages.
+- Visible text keeps `<title>` text and treats `<textarea>` as an ordinary tag, and
+  `<del>69.00</del><ins>59.00</ins>` with nothing between them reads `69.0059.00`.
+- Token counts are length divided by 4, rounded up: relative only.
 
 ## Risks and open questions
 
