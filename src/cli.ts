@@ -16,6 +16,8 @@ import type { CaptureInput } from './types.ts';
 import { AuditInputError, runAudit } from './audit/run.ts';
 import { renderJson, renderText } from './audit/report.ts';
 import { benchOutput } from './bench/run.ts';
+import { collect } from './audit/collect.ts';
+import { renderReviewText, review } from './audit/review.ts';
 
 class UsageError extends Error {}
 
@@ -37,6 +39,8 @@ const USAGE = `usage:
   search <text> [--db <path>]
   history <productId> [--db <path>]
   audit <dir> [--manifest <file>] [--baseline <file>] [--min-score <0-100>] [--format text|json]
+  collect <dir> --list <file>
+  review <dir> [--review <file>] [--write] [--format text|json]
   bench [--format text|json]
   mcp [--db <path>]
   mcp-http [--db <path>] [--host <ip>] [--port <n>]   (token: PRODUCT_GRAPH_HTTP_TOKEN)`;
@@ -145,6 +149,9 @@ export function run(argv: readonly string[]): unknown {
         baseline: { type: 'string' },
         'min-score': { type: 'string' },
         format: { type: 'string' },
+        list: { type: 'string' },
+        review: { type: 'string' },
+        write: { type: 'boolean' },
       },
     });
   } catch (e) {
@@ -154,9 +161,12 @@ export function run(argv: readonly string[]): unknown {
   const [cmd, ...args] = positionals;
   const auditOnly = (['manifest', 'baseline', 'min-score'] as const).find((k) => values[k] !== undefined);
   if (auditOnly && cmd !== 'audit') throw new UsageError(`${cmd ?? 'command'}: --${auditOnly} is only for audit`);
-  if (values.format !== undefined && cmd !== 'audit' && cmd !== 'bench') throw new UsageError(`${cmd ?? 'command'}: --format is only for audit and bench`);
+  if (values.format !== undefined && cmd !== 'audit' && cmd !== 'bench' && cmd !== 'review') throw new UsageError(`${cmd ?? 'command'}: --format is only for audit, bench and review`);
+  if (values.list !== undefined && cmd !== 'collect') throw new UsageError(`${cmd ?? 'command'}: --list is only for collect`);
+  const reviewOnly = (['review', 'write'] as const).find((k) => values[k] !== undefined);
+  if (reviewOnly && cmd !== 'review') throw new UsageError(`${cmd ?? 'command'}: --${reviewOnly} is only for review`);
   const foreign = (['db', 'url', 'at', 'out', 'host', 'port'] as const).find((k) => values[k] !== undefined);
-  if (foreign && (cmd === 'audit' || cmd === 'bench')) throw new UsageError(`${cmd}: --${foreign} is not accepted`);
+  if (foreign && (cmd === 'audit' || cmd === 'bench' || cmd === 'collect' || cmd === 'review')) throw new UsageError(`${cmd}: --${foreign} is not accepted`);
   if (cmd === 'capture') {
     if (args.length !== 1) throw new UsageError('capture: expected one file');
     return capture(args[0]!, values.url, values.at, values.out ?? 'data/graphs');
@@ -196,6 +206,25 @@ export function run(argv: readonly string[]): unknown {
       if (e instanceof UsageError) throw e;
       // Anything else is a bug or a race, never "the audit found problems": exit 2, no paths in the message.
       throw new UsageError(`audit: ${e instanceof AuditInputError ? e.message : `internal error (${e instanceof Error ? e.name : 'Error'})`}`);
+    }
+  }
+  if (cmd === 'collect') {
+    if (args.length !== 1) throw new UsageError('collect: expected one directory');
+    if (values.list === undefined) throw new UsageError('collect: --list is required');
+    return collect({ dir: args[0]!, list: values.list }).then(
+      (r) => new TextOutput(`${JSON.stringify(r, null, 2)}\n`, r.skipped.length > 0 ? 1 : 0),
+      (e) => { throw new UsageError(`collect: ${e instanceof AuditInputError ? e.message : `internal error (${e instanceof Error ? e.name : 'Error'})`}`); },
+    );
+  }
+  if (cmd === 'review') {
+    if (args.length !== 1) throw new UsageError('review: expected one directory');
+    const format = values.format ?? 'text';
+    if (format !== 'text' && format !== 'json') throw new UsageError('review: --format must be text or json');
+    try {
+      const tally = review({ dir: args[0]!, reviewFile: values.review, write: values.write });
+      return new TextOutput(format === 'json' ? `${JSON.stringify(tally, null, 2)}\n` : renderReviewText(tally), 0);
+    } catch (e) {
+      throw new UsageError(`review: ${e instanceof AuditInputError ? e.message : `internal error (${e instanceof Error ? e.name : 'Error'})`}`);
     }
   }
   if (cmd === 'bench') {
