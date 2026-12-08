@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, openSync, readSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants, fstatSync, openSync, readSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { CHECKS } from '../bench/types.ts';
@@ -110,11 +110,17 @@ function currentFindings(dir: string): { pages: number; findings: Finding[] } {
 
 function writeAtomic(path: string, text: string): void {
   const tmp = join(dirname(path), `.review-${randomBytes(6).toString('hex')}.tmp`);
+  let created = false;
   try {
-    writeFileSync(tmp, text, { flag: 'wx' });
+    let mode: number | undefined;
+    try { mode = statSync(path).mode & 0o777; } catch { /* new file: default mode */ }
+    const fd = openSync(tmp, 'wx');
+    created = true;
+    try { writeSync(fd, text); } finally { closeSync(fd); }
+    if (mode !== undefined) chmodSync(tmp, mode);
     renameSync(tmp, path);
   } catch {
-    try { unlinkSync(tmp); } catch { /* nothing was written */ }
+    if (created) try { unlinkSync(tmp); } catch { /* already gone */ }
     fail('review file could not be written');
   }
 }
@@ -124,8 +130,13 @@ export function review(opts: { dir: string; reviewFile?: string; write?: boolean
   const { pages, findings } = currentFindings(opts.dir);
   const entries = readEntries(reviewPath);
 
+  // Per key the first entry with a verdict decides; when none has one, the first entry.
   const byKey = new Map<string, Entry>();
-  for (const e of entries) if (!byKey.has(keyOf(e))) byKey.set(keyOf(e), e);
+  for (const e of entries) {
+    const k = keyOf(e);
+    const have = byKey.get(k);
+    if (have === undefined || (have.verdict === null && e.verdict !== null)) byKey.set(k, e);
+  }
   const current = new Set(findings.map(keyOf));
   const stale = entries.filter((e) => !current.has(keyOf(e)));
   const verdictOf = (f: Finding): Verdict => byKey.get(keyOf(f))?.verdict ?? null;
@@ -135,7 +146,11 @@ export function review(opts: { dir: string; reviewFile?: string; write?: boolean
       const old = byKey.get(keyOf(f));
       return { ...f, verdict: old?.verdict ?? null, note: old?.note ?? '' };
     });
-    for (const e of stale) if (e.verdict !== null) out.push({ ...e, note: e.note ?? '' });
+    const staleKeys = new Set(stale.map(keyOf));
+    for (const k of staleKeys) {
+      const e = byKey.get(k)!;
+      if (e.verdict !== null) out.push({ ...e, note: e.note ?? '' });
+    }
     writeAtomic(reviewPath, `${JSON.stringify({ version: 1, findings: out }, null, 2)}\n`);
   }
 

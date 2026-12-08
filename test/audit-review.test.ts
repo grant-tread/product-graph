@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, statSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { review, renderReviewText } from '../src/audit/review.ts';
@@ -326,4 +327,68 @@ test('renderReviewText: no small-corpus note at 50 pages', () => {
   assert.match(text, /verdict: open/);
   assert.match(text, /15 with findings/);
   assert.match(text, /confirmed 0 of 50 pages = 0\.0%, possible 15 = 30\.0%/);
+});
+
+// ---- fix round 1 ----
+
+test('duplicates: [null, real] for one finding is confirmed and write keeps one real entry with its note', () => {
+  const dir = corpus([{ file: 'a.html', html: EMPTY }]);
+  writeReview(dir, [entry('a.html', null), entry('a.html', 'real', { note: 'mine' })]);
+  assert.equal(review({ dir }).confirmedPages, 1);
+  review({ dir, write: true });
+  assert.deepEqual(readReview(dir).findings, [entry('a.html', 'real', { note: 'mine' })]);
+});
+
+test('duplicates: first non-null verdict decides, all-null keeps the first', () => {
+  const dir = corpus([{ file: 'a.html', html: EMPTY }]);
+  writeReview(dir, [entry('a.html', 'not-real', { note: 'one' }), entry('a.html', 'real')]);
+  assert.equal(review({ dir }).confirmedPages, 0);
+  review({ dir, write: true });
+  assert.deepEqual(readReview(dir).findings, [entry('a.html', 'not-real', { note: 'one' })]);
+  writeReview(dir, [entry('a.html', null, { note: 'first' }), entry('a.html', null, { note: 'second' })]);
+  review({ dir, write: true });
+  assert.deepEqual(readReview(dir).findings, [entry('a.html', null, { note: 'first' })]);
+});
+
+test('duplicates: a stale key with [real, not-real] keeps one entry after write', () => {
+  const dir = corpus([{ file: 'a.html', html: GOOD }]);
+  writeReview(dir, [entry('gone.html', 'real'), entry('gone.html', 'not-real')]);
+  review({ dir, write: true });
+  assert.deepEqual(readReview(dir).findings, [entry('gone.html', 'real', { note: '' })]);
+});
+
+test('write keeps the old file mode bits', () => {
+  const dir = corpus([{ file: 'a.html', html: EMPTY }]);
+  const p = writeReview(dir, []);
+  chmodSync(p, 0o600);
+  review({ dir, write: true });
+  assert.equal(statSync(p).mode & 0o777, 0o600);
+});
+
+test('note null is a shape error and version "1" is rejected', () => {
+  const dir = corpus([{ file: 'a.html', html: EMPTY }]);
+  writeReview(dir, [entry('a.html', null, { note: null })]);
+  assert.throws(() => review({ dir }), /note must be a string/);
+  writeFileSync(join(dir, 'review.json'), '{"version":"1","findings":[]}');
+  assert.throws(() => review({ dir }), /version must be 1/);
+});
+
+test('a FIFO review path is rejected without hanging', () => {
+  const dir = corpus([{ file: 'a.html', html: EMPTY }]);
+  execFileSync('mkfifo', [join(dir, 'review.json')]);
+  assert.throws(() => review({ dir }), /not a regular file/);
+});
+
+test('an unreadable review file is an error, not missing', { skip: process.getuid?.() === 0 }, () => {
+  const dir = corpus([{ file: 'a.html', html: EMPTY }]);
+  chmodSync(writeReview(dir, []), 0);
+  assert.throws(() => review({ dir }), /unreadable/);
+});
+
+test('key fields containing | match only themselves', () => {
+  const dir = corpus([{ file: 'a.html', html: EMPTY }]);
+  writeReview(dir, [{ file: 'a.html|extract.found', id: 'x', message: MSG, verdict: 'real' }, { file: 'a.html', id: 'extract.found|0', message: 'products found', verdict: 'real' }]);
+  const t = review({ dir });
+  assert.equal(t.confirmedPages, 0);
+  assert.equal(t.stale, 2);
 });
