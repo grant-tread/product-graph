@@ -134,3 +134,125 @@ test('hostile body carrying og tags still yields a record fast', () => {
   assert.equal(r.length, 1);
   assert.ok(Date.now() - t < 1000);
 });
+
+const pt = (open: string) => open + m('og:title', 'T');
+
+test('any of tab, LF, CR, FF separates attributes', () => {
+  for (const ws of ['\t', '\n', '\r', '\f', ' ']) {
+    const r = run(`<meta${ws}property="og:type"${ws}content="product">` + `<meta${ws}property="og:title"${ws}content="T"${ws}/>`);
+    assert.equal(r[0]?.name, 'T', JSON.stringify(ws));
+  }
+});
+
+test('script skipping: end tags inside strings and look-alikes', () => {
+  assert.equal(run(`<script>var a="</b>"; var s='${m('og:title', 'S')}'</script>` + og)[0]?.name, 'T');
+  assert.equal(run(`<script></scriptx>${m('og:title', 'S')}</script>` + og)[0]?.name, 'T');
+  assert.equal(run(`<script></abcdef >${m('og:title', 'S')}</script>` + og)[0]?.name, 'T');
+  assert.equal(run(`<script></scrip>${m('og:title', 'S')}</script>` + og)[0]?.name, 'T');
+  for (const end of ['</script>', '</script >', '</script/', '</SCRIPT>', '</script\n>']) {
+    assert.equal(run(`<script>x${end}` + og).length, 1, JSON.stringify(end));
+  }
+  assert.deepEqual(run('<script>x'), []);
+  assert.deepEqual(run('<script>x</scriptx>' + og), []);
+});
+
+test('attribute spacing and boolean attributes', () => {
+  assert.equal(run('<meta property = "og:type" content = "product">' + '<meta property = "og:title" content = "T">').length, 1);
+  assert.equal(run('<meta itemscope property="og:type" content="product">' + '<meta itemscope property="og:title" content="T">').length, 1);
+  assert.equal(run('<div hidden>' + og).length, 1);
+  assert.equal(run('<meta = property="og:type" content="product"><meta property="og:title" = content="T">').length, 1);
+  assert.equal(run('<meta property="og:type" content="product"><meta property="og:title" content="A" content="B">')[0]?.name, 'A');
+  assert.equal(run('<meta property="og:type" content="product"><meta property="og:title" property="og:x" content="A">')[0]?.name, 'A');
+});
+
+test('attribute values are capped at 10000 characters', () => {
+  assert.equal(run(m('og:type', 'product') + m('og:title', 'a'.repeat(10_001)))[0]?.name, 'a'.repeat(10_000));
+});
+
+test('unterminated tag or quote after complete metas keeps them', () => {
+  assert.equal(run(og + '<meta property="og:title"').length, 1);
+  assert.equal(run(og + '<meta property="og:title" content="x').length, 1);
+  assert.equal(run(og + '<div class=').length, 1);
+});
+
+test('text that is not a tag is never read as one', () => {
+  const x = 'xmeta property="og:type" content="product">';
+  assert.deepEqual(run(x + m('og:title', 'T')), []);
+  assert.deepEqual(run('<!-- c -->' + x + m('og:title', 'T')), []);
+  assert.deepEqual(run('<b>' + x + m('og:title', 'T')), []);
+  assert.deepEqual(run('< meta property="og:type" content="product">' + m('og:title', 'T')), []);
+});
+
+test('500 meta cap is exact', () => {
+  assert.deepEqual(run('<meta charset="utf-8">'.repeat(499) + og), []);
+  assert.equal(run('<meta charset="utf-8">'.repeat(498) + og).length, 1);
+});
+
+test('commented-out og tags are not read', () => {
+  assert.deepEqual(run(`<!-- x ${m('og:type', 'product')} -->` + m('og:title', 'T')), []);
+  assert.deepEqual(run(`<!-- x ${m('og:type', 'product')}-->` + m('og:title', 'T')), []);
+  assert.equal(run('<!-- a --><!-- b -->' + og).length, 1);
+  assert.equal(run('x --> <!-- a --> ' + og).length, 1);
+  assert.deepEqual(run(`x --> <!-- ${m('og:type', 'product')} -->` + m('og:title', 'T')), []);
+});
+
+test('what starts a tag', () => {
+  assert.equal(run(`a <3 x='${og}'>`).length, 1);
+  assert.equal(run(`a <{ x='${og}'>`).length, 1);
+  assert.equal(run(`a <@ x='${og}'>`).length, 1);
+  assert.equal(run("a <` x='" + og + "'>").length, 1);
+  assert.deepEqual(run(`<a title='${og}'>`), []);
+  assert.deepEqual(run(`<z title='${og}'>`), []);
+  assert.deepEqual(run(`<A title='${og}'>`), []);
+});
+
+test('property and name are trimmed', () => {
+  assert.equal(run('<meta property=" og:type " content="product">' + m('og:title', 'T')).length, 1);
+  assert.equal(run(m('og:type', 'product') + '<meta name=" og:title " content="T">')[0]?.name, 'T');
+});
+
+test('empty values fall through to later ones', () => {
+  assert.equal(run(m('og:type', 'product') + m('og:title', '') + m('og:title', 'T'))[0]?.name, 'T');
+  const r = run(og + m('product:price:amount', '') + m('og:price:amount', '5') + m('og:price:currency', 'USD'));
+  assert.equal(r[0]?.offers[0]?.price, '5');
+});
+
+test('51 distinct images give 50', () => {
+  const imgs = Array.from({ length: 51 }, (_, i) => m('og:image', `/i${i}.jpg`)).join('');
+  const r = run(og + imgs);
+  assert.equal(r[0]?.images.length, 50);
+  assert.equal(r[0]?.images[49], 'https://shop.example.org/i49.jpg');
+});
+
+test('currency without a price keeps the record without offers', () => {
+  const r = run(og + m('product:price:currency', 'USD'));
+  assert.equal(r.length, 1);
+  assert.deepEqual(r[0]?.offers, []);
+});
+
+test('og:availability is used when product:availability is absent', () => {
+  const r = run(og + m('product:price:amount', '5') + m('product:price:currency', 'USD') + m('og:availability', 'out of stock'));
+  assert.equal(r[0]?.offers[0]?.availability, 'OutOfStock');
+});
+
+test('data: image URL is dropped, record kept', () => {
+  const r = run(og + m('og:image', 'data:image/png;base64,AAAA'));
+  assert.equal(r.length, 1);
+  assert.deepEqual(r[0]?.images, []);
+});
+
+test('extractor name', () => {
+  assert.equal(openGraphExtractor.name, 'opengraph');
+});
+
+test('empty comment <!----> is complete and hides nothing after it', () => {
+  assert.equal(run('<!---->' + og).length, 1);
+});
+
+test('only an end tag closes a script, not a start tag with the same name', () => {
+  assert.deepEqual(run('<script><xscript>' + og + '</script>'), []);
+});
+
+test('og:type is matched case-insensitively', () => {
+  assert.equal(run(m('og:type', 'PRODUCT') + m('og:title', 'T')).length, 1);
+});
