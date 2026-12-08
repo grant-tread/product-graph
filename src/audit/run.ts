@@ -13,8 +13,8 @@ import { auditSite } from './site.ts';
 
 export class AuditInputError extends Error {}
 
-const MAX_MANIFEST_BYTES = 1024 * 1024;
-const MAX_PAGE_BYTES = 10 * 1024 * 1024;
+export const MAX_MANIFEST_BYTES = 1024 * 1024;
+export const MAX_PAGE_BYTES = 10 * 1024 * 1024;
 const MAX_BASELINE_BYTES = 64 * 1024 * 1024; // 10,000 pages x 11 checks stays well under this
 const MAX_ENTRIES = 10_000;
 const CONTROL_CHARS = /[\x00-\x1f\x7f\p{Cf}\u2028\u2029\u0085]/u; // incl. bidi overrides and line separators
@@ -36,7 +36,7 @@ function fail(message: string): never {
  * within max bytes, and reads at most that size + 1: a longer read means the file grew after the check.
  * Messages never include file content.
  */
-function readBounded(path: string, max: number, label: string, noFollow = false): string {
+export function readBounded(path: string, max: number, label: string, noFollow = false): string {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | (noFollow ? constants.O_NOFOLLOW : 0));
@@ -104,8 +104,11 @@ function checkEntry(value: unknown, i: number): ManifestEntry {
   return value as unknown as ManifestEntry;
 }
 
-function readManifest(path: string): Manifest {
-  const raw = readJson(path, 'manifest', MAX_MANIFEST_BYTES);
+export function readManifest(path: string): Manifest {
+  return checkManifest(readJson(path, 'manifest', MAX_MANIFEST_BYTES));
+}
+
+export function checkManifest(raw: unknown): Manifest {
   if (!isObject(raw) || Object.keys(raw).some((k) => k !== 'pages')) return fail('manifest must be an object with only the key "pages"');
   const pages = raw.pages;
   if (!Array.isArray(pages) || pages.length < 1 || pages.length > MAX_ENTRIES) {
@@ -124,7 +127,7 @@ function realDir(dir: string): string {
   }
 }
 
-const inside = (root: string, real: string): boolean => real.startsWith(root.endsWith(sep) ? root : root + sep);
+export const inside = (root: string, real: string): boolean => real.startsWith(root.endsWith(sep) ? root : root + sep);
 
 /** Resolve every page inside root (symlinks followed), size-check it and reject duplicates, without reading content. */
 function resolvePages(root: string, entries: readonly ManifestEntry[]): string[] {
