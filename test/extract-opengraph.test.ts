@@ -244,3 +244,15 @@ test('data: image URL is dropped, record kept', () => {
 test('extractor name', () => {
   assert.equal(openGraphExtractor.name, 'opengraph');
 });
+
+test('empty comment <!----> is complete and hides nothing after it', () => {
+  assert.equal(run('<!---->' + og).length, 1);
+});
+
+test('only an end tag closes a script, not a start tag with the same name', () => {
+  assert.deepEqual(run('<script><xscript>' + og + '</script>'), []);
+});
+
+test('og:type is matched case-insensitively', () => {
+  assert.equal(run(m('og:type', 'PRODUCT') + m('og:title', 'T')).length, 1);
+});
