@@ -302,3 +302,31 @@ test('product count and extractor name', () => {
   assert.equal(run(`${named}</div>`.repeat(51)).length, 50);
   assert.equal(run(`${named}</div>`.repeat(50)).length, 50);
 });
+
+// ---- T47b fix round 1 ----
+test('a stray slash before an attribute name is skipped', () => {
+  assert.equal(run('<div /itemscope itemtype="https://schema.org/Product"><b itemprop="name">A</b></div>').length, 1);
+  assert.equal(nameOf1('<meta/itemprop="name"/content="A">'), 'A');
+});
+
+test('itemtype scheme and host are case-insensitive', () => {
+  assert.equal(run('<div itemscope itemtype="HTTPS://SCHEMA.ORG/PRODUCT"><b itemprop="name">A</b></div>').length, 1);
+});
+
+test('an unquoted attribute value is capped at 10000 chars', () => {
+  assert.equal(nameOf1(`<meta itemprop="name" content=${'n'.repeat(10500)}>`)?.length, 10000);
+});
+
+test('AggregateOffer without inner offers reads lowPrice before price', () => {
+  const both = '<meta itemprop="lowPrice" content="1"><meta itemprop="price" content="2">';
+  assert.deepEqual(run(`${named}<div ${AGG}>${both}${cur}</div></div>`)[0]!.offers.map((o) => o.price), ['1']);
+});
+
+test('brand and seller names are entity-decoded', () => {
+  const r = run(`${named}<span itemprop="brand">A &amp; B</span></div>`);
+  assert.equal(r[0]!.brand, 'A & B');
+  const b = run(`${named}<div itemprop="brand" itemscope itemtype="https://schema.org/Brand"><span itemprop="name">C &amp; D</span></div></div>`);
+  assert.equal(b[0]!.brand, 'C & D');
+  const s = run(`${named}<div ${OFFER}><meta itemprop="price" content="3">${cur}<span itemprop="seller">E &amp; F</span></div></div>`);
+  assert.equal(s[0]!.offers[0]!.seller, 'E & F');
+});
