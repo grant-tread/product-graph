@@ -13,8 +13,20 @@ import { SCHEMA_VERSION } from './store/schema.ts';
 import { schemaVersionOf } from './store/version.ts';
 import { getProduct, searchProducts, priceHistory } from './query.ts';
 import type { CaptureInput } from './types.ts';
+import { AuditInputError, runAudit } from './audit/run.ts';
+import { renderJson, renderText } from './audit/report.ts';
 
 class UsageError extends Error {}
+
+/** Pre-rendered stdout text plus an exit code; main writes it raw. */
+export class TextOutput {
+  readonly text: string;
+  readonly exitCode: 0 | 1;
+  constructor(text: string, exitCode: 0 | 1) {
+    this.text = text;
+    this.exitCode = exitCode;
+  }
+}
 
 const USAGE = `usage:
   capture <file.html|file.json> --url <url> [--at <iso>] [--out <dir>]
@@ -23,6 +35,7 @@ const USAGE = `usage:
   get <productId> [--db <path>]
   search <text> [--db <path>]
   history <productId> [--db <path>]
+  audit <dir> [--manifest <file>] [--baseline <file>] [--min-score <0-100>] [--format text|json]
   mcp [--db <path>]
   mcp-http [--db <path>] [--host <ip>] [--port <n>]   (token: PRODUCT_GRAPH_HTTP_TOKEN)`;
 const MCP_DONE = Symbol('mcp-done'); // run() result meaning "stdout already used by the server"
@@ -126,6 +139,10 @@ export function run(argv: readonly string[]): unknown {
         db: { type: 'string' },
         host: { type: 'string' },
         port: { type: 'string' },
+        manifest: { type: 'string' },
+        baseline: { type: 'string' },
+        'min-score': { type: 'string' },
+        format: { type: 'string' },
       },
     });
   } catch (e) {
@@ -154,6 +171,25 @@ export function run(argv: readonly string[]): unknown {
     if (args.length !== 0) throw new UsageError('mcp-http: takes no arguments');
     return serveHttp(values.db ?? process.env.PRODUCT_GRAPH_DB ?? 'data/products.db', values.host, values.port);
   }
+  if (cmd === 'audit') {
+    if (args.length !== 1) throw new UsageError('audit: expected one directory');
+    const format = values.format ?? 'text';
+    if (format !== 'text' && format !== 'json') throw new UsageError('audit: --format must be text or json');
+    const ms = values['min-score'];
+    if (ms !== undefined && !(/^\d{1,3}$/.test(ms) && Number(ms) <= 100)) {
+      throw new UsageError('audit: --min-score must be an integer 0-100');
+    }
+    try {
+      const { report, exitCode } = runAudit({
+        dir: args[0]!, manifest: values.manifest, baseline: values.baseline,
+        minScore: ms === undefined ? undefined : Number(ms),
+      });
+      return new TextOutput(format === 'json' ? renderJson(report) : renderText(report), exitCode);
+    } catch (e) {
+      if (e instanceof AuditInputError) throw new UsageError(`audit: ${e.message}`);
+      throw e;
+    }
+  }
   if (cmd === 'merge' || cmd === 'get' || cmd === 'search' || cmd === 'history') {
     if (cmd === 'merge' ? args.length < 1 : args.length !== 1) {
       throw new UsageError(`${cmd}: wrong number of arguments`);
@@ -174,7 +210,10 @@ export function run(argv: readonly string[]): unknown {
 if (import.meta.main) {
   try {
     const result = await run(process.argv.slice(2));
-    if (result !== MCP_DONE) console.log(JSON.stringify(result, null, 2));
+    if (result instanceof TextOutput) {
+      process.stdout.write(result.text);
+      process.exitCode = result.exitCode;
+    } else if (result !== MCP_DONE) console.log(JSON.stringify(result, null, 2));
   } catch (e) {
     const usage = e instanceof UsageError;
     console.error(`error: ${(e as Error).message}${usage ? `\n${USAGE}` : ''}`);
