@@ -289,3 +289,27 @@ test('two ld scripts of 30 products give 50', () => {
   const r = jsonLdExtractor.extract({ ...base, contentType: 'text/html', body: `${LD}>${s}</script>${LD}>${s}</script>` });
   assert.equal(r.length, 50);
 });
+
+test('unquoted ld type may end at a slash', () => {
+  assert.deepEqual(names(html('<script type=application/ld+json/>', JSON.stringify(P))), ['A']);
+});
+
+test('script opener needs a delimiter after the tag name', () => {
+  assert.deepEqual(names(html('<scriptx type="application/ld+json">', JSON.stringify(P))), []);
+});
+
+test('a closing tag with a space still closes an ld script', () => {
+  const i = { ...base, contentType: 'text/html', body: `${LD}>${JSON.stringify(P)}</script >` };
+  assert.deepEqual(names(i), ['A']);
+});
+
+test('hasVariant limit is exact: entry 100 is used, entry 101 is not', () => {
+  const group = (junk: number) => ({ '@type': 'ProductGroup', name: 'G', hasVariant: [...Array.from({ length: junk }, () => ({ name: 'x' })), { '@type': 'Product', name: 'V' }] });
+  assert.deepEqual(run(group(99)).map((x) => x.name), ['V']);
+  assert.deepEqual(run(group(100)).map((x) => x.name), ['G']);
+});
+
+test('a variant with exactly one own image keeps it', () => {
+  const r = run({ '@type': 'ProductGroup', name: 'G', image: '/g.jpg', hasVariant: [{ '@type': 'Product', name: 'V', image: '/v.jpg' }] });
+  assert.deepEqual(r[0]!.images, ['https://shop.example.org/v.jpg']);
+});
