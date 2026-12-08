@@ -124,3 +124,8 @@ test('present: letters, digits or lowercase codes glued in front still disqualif
   for (const t of no) assert.equal(present(t, '59.00'), false, t);
   assert.equal(present('USDInStock', 'InStock'), false);
 });
+
+test('present: a code outside the common few is accepted, and a needle not starting with a digit gets no exception', () => {
+  assert.equal(present('GBP59.00', '59.00'), true);
+  assert.equal(present('USDA1 x', 'A1'), false);
+});

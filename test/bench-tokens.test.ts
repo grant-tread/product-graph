@@ -5,7 +5,7 @@ import {
   ARM_IDS, AUDIT_DEFAULT_CAPTURED_AT, AVAILABILITY_TEXT, CHECKS, PROFILES, STATUS_SCORE, TASK_FAMILIES,
   TOKEN_THRESHOLDS,
 } from '../src/bench/types.ts';
-import { estTokens, jsonLdText, priceIndex, productFile, visibleText } from '../src/bench/tokens.ts';
+import { CURRENCY_CODES, estTokens, jsonLdText, priceIndex, productFile, visibleText } from '../src/bench/tokens.ts';
 import type { ProductRecord } from '../src/types.ts';
 
 const FIVE_MB = 5 * 1024 * 1024;
@@ -319,4 +319,9 @@ test('priceIndex: letters, digits or lowercase codes glued in front still disqua
     'MPN59.00', 'A59.00', 'US59.00', '𝐀59.00', 'USD59.001', 'USD59.00,5', 'USD159.00'];
   for (const t of no) assert.equal(priceIndex(t, '59.00'), -1, t);
   assert.equal(priceIndex('𝐀59', '59'), -1);
+});
+
+test('CURRENCY_CODES is the full ISO 4217 list the runtime knows', () => {
+  assert.deepEqual(CURRENCY_CODES, new Set(Intl.supportedValuesOf('currency')));
+  assert.equal(priceIndex('GBP59.00', '59.00'), 3);
 });
