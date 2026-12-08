@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { tempDir } from './temp-dir.ts';
 import { collect } from '../src/audit/collect.ts';
-import { AuditInputError, MAX_MANIFEST_BYTES, runAudit } from '../src/audit/run.ts';
+import { AuditInputError, MAX_MANIFEST_BYTES, readManifest, runAudit } from '../src/audit/run.ts';
 import { CaptureError } from '../src/capture/firecrawl.ts';
 import type { CaptureInput } from '../src/types.ts';
 
@@ -333,4 +333,114 @@ test('no temp files are left behind after a run', async () => {
   const s = setup(`${U1}\n${U2}`);
   await run(s);
   assert.deepEqual(readdirSync(s.dir).filter((f) => f.startsWith('.')), []);
+});
+
+test('credentials: a user-only and a password-only URL are skipped, not fetched', async () => {
+  const s = setup('https://u@c.example.com/1\nhttps://:p@c.example.com/2\n');
+  const r = await run(s);
+  assert.deepEqual(reasons(r), ['1:url has credentials', '2:url has credentials']);
+  assert.deepEqual(s.fetched, []);
+});
+
+test('spaces around the URL and FILE columns are trimmed; an all-space FILE is malformed', async () => {
+  const s = setup(`  ${U1}  \t  saved.html  \n   ${U2}   \n${'https://c.example.com/3'}\t   \n`);
+  mkdirSync(s.dir, { recursive: true });
+  writeFileSync(join(s.dir, 'saved.html'), PRODUCT);
+  const r = await run(s);
+  assert.deepEqual(reasons(r), ['3:malformed line']);
+  assert.deepEqual(s.fetched, [U2]);
+  assert.deepEqual(manifest(s.dir).pages.map((p: any) => [p.file, p.url]), [['saved.html', U1], [name(U2), U2]]);
+});
+
+test('entries cap: with 9,999 kept entries one more is added and the next is skipped', async () => {
+  const s = setup(`https://n.example.com/1\ta.html\nhttps://n.example.com/2\tb.html\n`);
+  mkdirSync(s.dir, { recursive: true });
+  writeFileSync(join(s.dir, 'a.html'), PRODUCT);
+  writeFileSync(join(s.dir, 'b.html'), PRODUCT);
+  const pages = Array.from({ length: 9_999 }, (_, i) => ({ file: `k${i}.html`, url: `https://k.io/${i}`, role: 'own' }));
+  writeFileSync(join(s.dir, 'audit.json'), JSON.stringify({ pages }));
+  const r = await run(s);
+  assert.deepEqual(reasons(r), ['2:manifest is full (10000 entries)']);
+  assert.equal(r.added, 1);
+  assert.equal(manifest(s.dir).pages.length, 10_000);
+});
+
+/**
+ * Two kept entries (one URL padded by `pad`), then one new line of the given kind. Returns the run result and the final
+ * audit.json size (only meaningful when something was added) so a test can find the pad that lands exactly on the limit.
+ */
+async function capScenario(kind: 'file' | 'reused' | 'fetch', pad: number) {
+  const s = setup(kind === 'file' ? `${U1}\tnew.html` : U1);
+  mkdirSync(s.dir, { recursive: true });
+  if (kind === 'file') writeFileSync(join(s.dir, 'new.html'), PRODUCT);
+  if (kind === 'reused') writeFileSync(join(s.dir, name(U1)), PRODUCT);
+  const kept = [
+    { file: 'k1.html', url: 'https://k.example.com/1', role: 'own' },
+    { file: 'k2.html', url: `https://k.example.com/${'a'.repeat(pad)}`, role: 'own' },
+  ];
+  writeFileSync(join(s.dir, 'audit.json'), JSON.stringify({ pages: kept }));
+  const r = await run(s);
+  return { s, r, bytes: readFileSync(join(s.dir, 'audit.json')).length };
+}
+
+for (const kind of ['file', 'reused', 'fetch'] as const) {
+  test(`1 MiB cap with a kept manifest (${kind}): the entry landing exactly on the limit is kept, one byte more is skipped`, async () => {
+    const probe = await capScenario(kind, 500);
+    assert.equal(probe.r.added, 1);
+    const exact = 500 + MAX_MANIFEST_BYTES - probe.bytes;
+    const ok = await capScenario(kind, exact);
+    assert.equal(ok.r.added, 1);
+    assert.equal(ok.bytes, MAX_MANIFEST_BYTES);
+    assert.equal(readManifest(join(ok.s.dir, 'audit.json')).pages.length, 3); // still readable by runAudit's reader
+    const over = await capScenario(kind, exact + 1);
+    assert.deepEqual(reasons(over.r), ['1:manifest full (1 MiB)']);
+    assert.equal(over.r.added, 0);
+    // a refused page leaves no new p-file (the fetch path must check the cap before it writes)
+    const files = readdirSync(over.s.dir).filter((f) => f.startsWith('p-'));
+    assert.deepEqual(files, kind === 'reused' ? [name(U1)] : []);
+  });
+}
+
+test('a reused p-file already named by a kept entry is skipped', async () => {
+  const s = setup(U1);
+  mkdirSync(s.dir, { recursive: true });
+  writeFileSync(join(s.dir, name(U1)), PRODUCT);
+  writeFileSync(join(s.dir, 'audit.json'), JSON.stringify({ pages: [{ file: name(U1), url: 'https://k.example.com/', role: 'own' }] }));
+  const r = await run(s);
+  assert.deepEqual(reasons(r), ['1:file already in the manifest']);
+  assert.deepEqual(s.fetched, []);
+});
+
+test('a FILE line naming the p-file of an earlier reused or fetched line is skipped', async () => {
+  const reused = setup(`${U1}\n${U2}\t${name(U1)}`);
+  mkdirSync(reused.dir, { recursive: true });
+  writeFileSync(join(reused.dir, name(U1)), PRODUCT);
+  assert.deepEqual(reasons(await run(reused)), ['2:file already in the manifest']);
+  const fetchedFirst = setup(`${U1}\n${U2}\t${name(U1)}`);
+  assert.deepEqual(reasons(await run(fetchedFirst)), ['2:file already in the manifest']);
+  assert.equal(manifest(fetchedFirst.dir).pages.length, 1);
+});
+
+test('delayMs 0 schedules no timer at all', async () => {
+  const s = setup(`${U1}\n${U2}\nhttps://c.example.com/3`);
+  const real = globalThis.setTimeout;
+  let zero = 0;
+  mock.method(globalThis, 'setTimeout', (fn: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms === 0) zero++;
+    return real(fn, ms, ...rest);
+  });
+  try {
+    await collect({ dir: s.dir, list: s.listPath, fetchPage: s.fetchPage, delayMs: 0 });
+  } finally {
+    mock.restoreAll();
+  }
+  assert.equal(zero, 0);
+});
+
+test('an audit.json that is a dangling symlink inside the folder is rejected with a clear message', async () => {
+  const s = setup(U1);
+  mkdirSync(s.dir, { recursive: true });
+  symlinkSync(join(s.dir, 'nowhere.json'), join(s.dir, 'audit.json'));
+  await assert.rejects(run(s), { message: 'manifest not found or unreadable' });
+  assert.deepEqual(s.fetched, []);
 });
