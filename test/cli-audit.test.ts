@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { estTokens, visibleText } from '../src/bench/tokens.ts';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { tempDir } from './temp-dir.ts';
@@ -102,8 +103,6 @@ test('manifest problems exit 2', () => {
     ['bad capturedAt', p([entry('a.html', { capturedAt: '2026-01-01' })])],
     ['bad role', p([entry('a.html', { role: 'boss' })])],
     ['no own page', p([entry('a.html', { role: 'competitor' })])],
-    ['newline in file name', p([entry('a\n  PASS  x.html')])],
-    ['control char in file name', p([entry('a\u007f.html')])],
     ['missing page file', p([entry('gone.html')])],
   ];
   for (const [name, manifest] of cases) {
@@ -153,8 +152,10 @@ test('escape attempts are rejected: .., absolute, symlink out, sibling-prefix di
 test('a symlink that stays inside the dir is fine', () => {
   const dir = good();
   symlinkSync(join(dir, 'a.html'), join(dir, 'b.html'));
-  writeFileSync(join(dir, 'audit.json'), JSON.stringify({ pages: [entry('a.html'), entry('b.html')] }));
+  writeFileSync(join(dir, 'audit.json'), JSON.stringify({ pages: [entry('b.html')] }));
   assert.equal(audit(dir).status, 0);
+  writeFileSync(join(dir, 'audit.json'), JSON.stringify({ pages: [entry('a.html'), entry('b.html')] }));
+  rejects(audit(dir), /twice/); // same real file under two names
 });
 
 test('page size: exactly 10 MiB accepted, 10 MiB + 1 rejected, even when a later page is bad', () => {
@@ -215,14 +216,125 @@ test('bad baselines exit 2', () => {
   rejects(audit(dir, '--baseline', join(dir, 'bad.json')), /baseline is not valid JSON/);
 });
 
-test('error messages are one line and do not echo file contents', () => {
-  const secret = 'TOPSECRETCONTENT';
-  const dir = setup({ 'a.html': PRODUCT }, `{"pages": [ ${secret} `);
+test('error messages do not echo file contents', () => {
+  const r = audit(setup({ 'a.html': PRODUCT }, '{"pages": Q7}'));
+  rejects(r, /not valid JSON/);
+  assert.ok(!r.stderr.includes('Q7'));
+  const dir = good();
+  writeFileSync(join(dir, 'bad.json'), '{"version": Q7}');
+  const r3 = audit(dir, '--baseline', join(dir, 'bad.json'));
+  rejects(r3, /not valid JSON/);
+  assert.ok(!r3.stderr.includes('Q7'));
+});
+
+test('file names with control, bidi or line-separator characters are rejected (real files)', () => {
+  for (const name of ['a\n  PASS  x.html', 'a\u007f.html', 'a‮.html', 'a .html', 'a\u0085.html', 'a​.html']) {
+    const dir = setup({ [name]: PRODUCT }, { pages: [entry(name)] });
+    rejects(audit(dir), /control characters/);
+  }
+});
+
+test('absolute path, empty pages, null capturedAt, exact limits', () => {
+  rejects(audit(setup({ 'a.html': PRODUCT }, { pages: [entry('/a.html')] })), /must be relative/);
+  rejects(audit(setup({ 'a.html': PRODUCT }, { pages: [] })), /1-10000/);
+  rejects(audit(setup({ 'a.html': PRODUCT }, { pages: [entry('a.html', { capturedAt: null })] })), /capturedAt/);
+  const base = JSON.stringify({ pages: [entry('a.html')] });
+  const padded = base.slice(0, -1) + ' '.repeat(MIB - base.length) + '}';
+  assert.equal(padded.length, MIB);
+  assert.equal(audit(setup({ 'a.html': PRODUCT }, padded)).status, 0);
+  const many = Array.from({ length: 10_000 }, (_, i) => entry(`p${i}.html`));
+  rejects(audit(setup({}, { pages: many })), /page file not found/);
+  assert.equal(audit(good(), '--min-score', '100').status, 0);
+});
+
+test('missing dir with an explicit manifest exits 2 with the directory message', () => {
+  const m = join(tempDir('pg-audit-m-'), 'm.json');
+  writeFileSync(m, JSON.stringify({ pages: [entry('a.html')] }));
+  rejects(audit('/nonexistent-pg-dir', '--manifest', m), /directory not found/);
+});
+
+test('visibleTokens counts visible text, not the raw body', () => {
+  const body = PRODUCT + `<script>${'x'.repeat(40_000)}</script>`;
+  const r = JSON.parse(audit(setup({ 'a.html': body }, { pages: [entry('a.html')] }), '--format', 'json').stdout);
+  assert.equal(r.pages[0].visibleTokens, estTokens(visibleText(body)));
+  assert.ok(r.pages[0].visibleTokens < 1000);
+});
+
+const PRODUCT_B = PRODUCT.replace('"Lumina"', '"Other"').replace('ATL-100', 'ZZZ-9').replace('Aurora Lamp', 'Other Lamp');
+
+test('site checks are wired: gtin conflict fails and exits 1; price position is info', () => {
+  const dir = setup({ 'a.html': PRODUCT, 'b.html': PRODUCT_B }, { pages: [entry('a.html'), entry('b.html')] });
   const r = audit(dir);
-  rejects(r);
-  assert.ok(!r.stderr.includes(secret));
-  const dir2 = setup({ 'a.html': PRODUCT }, { pages: [entry('a.html', { url: `ftp://${secret}` })] });
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /FAIL {2}site\.identity/);
+  const dir2 = setup({ 'a.html': PRODUCT, 'c.html': PRODUCT }, { pages: [entry('a.html'), entry('c.html', { role: 'competitor' })] });
   const r2 = audit(dir2);
-  assert.equal(r2.status, 2);
-  assert.match(errorLine(r2), /^error: audit: /);
+  assert.equal(r2.status, 0, r2.stdout);
+  assert.match(r2.stdout, /INFO {2}site\.pricePosition/);
+});
+
+test('output with several pages and site checks is byte-identical across runs', () => {
+  const dir = setup({ 'a.html': PRODUCT, 'b.html': PRODUCT_B, 'c.html': PRODUCT }, { pages: [entry('a.html'), entry('b.html'), entry('c.html', { role: 'competitor' })] });
+  for (const f of ['text', 'json']) assert.equal(audit(dir, '--format', f).stdout, audit(dir, '--format', f).stdout);
+});
+
+test('more bad baselines exit 2', () => {
+  const dir = good();
+  const cases: Array<(b: any) => void> = [
+    (b) => { delete b.pages[0].checks; },
+    (b) => { b.pages = [null]; },
+    (b) => { b.pages[0].checks = [null]; },
+    (b) => { b.pages[0].checks = Array(14).fill({ id: 'extract.found', status: 'pass' }); },
+    (b) => { b.site = Array(14).fill({ id: 'site.identity', status: 'pass' }); },
+    (b) => { b.pages = Array(10_001).fill(b.pages[0]); },
+  ];
+  for (const mutate of cases) rejects(audit(dir, '--baseline', baselineFor(dir, mutate)), /baseline/);
+  assert.equal(audit(dir, '--baseline', baselineFor(dir, (b) => { b.pages = Array(10_000).fill(b.pages[0]); })).status, 0);
+});
+
+const HANG = { encoding: 'utf8', timeout: 10_000 } as const;
+const auditT = (...args: string[]) => {
+  const r = spawnSync('node', [CLI, 'audit', ...args], HANG);
+  assert.equal(r.error, undefined, 'timed out');
+  return r;
+};
+
+test('special files never hang: /dev/zero manifest and baseline, FIFO manifest and page', (t) => {
+  const dir = setup({ 'a.html': PRODUCT }, null);
+  symlinkSync('/dev/zero', join(dir, 'audit.json'));
+  rejects(auditT(dir));
+  const dir2 = setup({ 'a.html': PRODUCT }, { pages: [entry('a.html')] });
+  rejects(auditT(dir2, '--baseline', '/dev/zero'), /baseline/);
+  rejects(auditT(dir2, '--manifest', '/dev/zero'), /manifest/);
+  const dir3 = setup({}, null);
+  if (spawnSync('mkfifo', [join(dir3, 'audit.json')]).status !== 0) return t.skip('mkfifo unavailable');
+  rejects(auditT(dir3));
+  const dir4 = setup({}, { pages: [entry('p.html')] });
+  spawnSync('mkfifo', [join(dir4, 'p.html')]);
+  rejects(auditT(dir4), /not a regular file/);
+});
+
+test('a default manifest that is a symlink out of the dir is rejected; an explicit one is allowed', () => {
+  const outer = tempDir('pg-audit-out-');
+  writeFileSync(join(outer, 'm.json'), JSON.stringify({ pages: [entry('a.html')] }));
+  const dir = setup({ 'a.html': PRODUCT }, null);
+  symlinkSync(join(outer, 'm.json'), join(dir, 'audit.json'));
+  rejects(audit(dir), /outside the directory/);
+  assert.equal(audit(dir, '--manifest', join(outer, 'm.json')).status, 0);
+});
+
+test('duplicates by path and a symlinked dir', () => {
+  rejects(audit(setup({ 'a.html': PRODUCT }, { pages: [entry('a.html'), entry('./a.html')] })), /twice/);
+  const link = join(tempDir('pg-audit-l-'), 'link');
+  symlinkSync(good(), link);
+  assert.equal(audit(link).status, 0);
+});
+
+test('flags belong to their command', () => {
+  for (const args of [['get', 'x', '--min-score', '5'], ['search', 'x', '--format', 'json'], ['search', 'x', '--manifest', 'm'],
+    ['search', 'x', '--baseline', 'b'], ['search', 'x', '--format', 'json', '--min-score', '5']]) {
+    const r = spawnSync('node', [CLI, ...args], { encoding: 'utf8', timeout: 10_000 });
+    assert.equal(r.status, 2, args.join(' '));
+    assert.match(r.stderr, /only for/);
+  }
 });

@@ -150,6 +150,9 @@ export function run(argv: readonly string[]): unknown {
   }
   const { values, positionals } = parsed;
   const [cmd, ...args] = positionals;
+  const auditOnly = (['manifest', 'baseline', 'min-score'] as const).find((k) => values[k] !== undefined);
+  if (auditOnly && cmd !== 'audit') throw new UsageError(`${cmd ?? 'command'}: --${auditOnly} is only for audit`);
+  if (values.format !== undefined && cmd !== 'audit' && cmd !== 'bench') throw new UsageError(`${cmd ?? 'command'}: --format is only for audit and bench`);
   if (cmd === 'capture') {
     if (args.length !== 1) throw new UsageError('capture: expected one file');
     return capture(args[0]!, values.url, values.at, values.out ?? 'data/graphs');
@@ -186,8 +189,9 @@ export function run(argv: readonly string[]): unknown {
       });
       return new TextOutput(format === 'json' ? renderJson(report) : renderText(report), exitCode);
     } catch (e) {
-      if (e instanceof AuditInputError) throw new UsageError(`audit: ${e.message}`);
-      throw e;
+      if (e instanceof UsageError) throw e;
+      // Anything else is a bug or a race, never "the audit found problems": exit 2, no paths in the message.
+      throw new UsageError(`audit: ${e instanceof AuditInputError ? e.message : `internal error (${e instanceof Error ? e.name : 'Error'})`}`);
     }
   }
   if (cmd === 'merge' || cmd === 'get' || cmd === 'search' || cmd === 'history') {
