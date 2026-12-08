@@ -1,11 +1,11 @@
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { tempDir } from './temp-dir.ts';
 import { collect } from '../src/audit/collect.ts';
-import { AuditInputError, runAudit } from '../src/audit/run.ts';
+import { AuditInputError, MAX_MANIFEST_BYTES, runAudit } from '../src/audit/run.ts';
 import { CaptureError } from '../src/capture/firecrawl.ts';
 import type { CaptureInput } from '../src/types.ts';
 
@@ -57,16 +57,27 @@ test('each skip reason is recorded with its line and the run continues', async (
     U2, // 5 ok
     U2, // 6 duplicate
     `https://c.example.com/x\tmissing.html`, // 7 not found
-    `https://c.example.com/y\t../x.html`, // 8 outside
+    `https://c.example.com/y\t../outside.html`, // 8 outside (exists)
     `https://c.example.com/z\tnotes.txt`, // 9 bad name
     `https://c.example.com/q\tshop.html`, // 10 shopify
+    `https://u:p@c.example.com/c`, // 11 credentials
+    '   ', // 12 whitespace only
+    `\tfile.html`, // 13 empty URL
+    `https://c.example.com/\u0001x`, // 14 control character
+    `https://c.example.com/abs\t/etc/x.html`, // 15
+    `https://c.example.com/ctl\tb\u0001.html`, // 16
+    `https://c.example.com/upper\tup.html`, // 17 shopify, upper case
   ].join('\n'));
   mkdirSync(s.dir, { recursive: true });
   writeFileSync(join(s.dir, 'shop.html'), '<img src="https://cdn.shopify.com/x.png">');
+  writeFileSync(join(s.dir, 'up.html'), '<img src="https://CDN.SHOPIFY.COM/x.png">');
+  writeFileSync(join(s.dir, '..', 'outside.html'), PRODUCT);
   const r = await run(s);
   assert.deepEqual(reasons(r), [
     '1:malformed line', '2:invalid URL', '3:invalid URL', '4:malformed line', '6:duplicate URL',
-    '7:file not found', '8:file not found', '9:file name is not a relative .html name', '10:looks like Shopify',
+    '7:file not found', '8:file is outside the directory', '9:file name is not a relative .html name', '10:looks like Shopify',
+    '11:url has credentials', '13:malformed line', '14:malformed line', '15:file name is not a relative .html name',
+    '16:file name is not a relative .html name', '17:looks like Shopify',
   ]);
   assert.equal(r.added, 1);
 });
@@ -142,7 +153,7 @@ test('an invalid existing audit.json is rejected and left alone', async () => {
   const s = setup(U1);
   mkdirSync(s.dir, { recursive: true });
   writeFileSync(join(s.dir, 'audit.json'), '{"pages":[{"file":"../x.html"}]}');
-  await assert.rejects(run(s), AuditInputError);
+  await assert.rejects(run(s), /manifest.pages\[0\]/);
   assert.equal(readFileSync(join(s.dir, 'audit.json'), 'utf8'), '{"pages":[{"file":"../x.html"}]}');
   assert.deepEqual(s.fetched, []);
 });
@@ -181,20 +192,145 @@ test('no file is written when nothing was added', async () => {
   assert.deepEqual(readdirSync(s.dir), []);
 });
 
-test('list limits: over 1 MiB and over 10,000 lines are rejected before anything is written', async () => {
+test('list limits: over 1 MiB is rejected; 10,000 lines pass with or without a trailing newline, 10,001 do not', async () => {
   const big = setup(`#${'x'.repeat(1024 * 1024)}`);
   await assert.rejects(run(big), /list is larger than 1048576 bytes/);
-  const many = setup('\n'.repeat(10_000)); // 10,001 lines after split
-  await assert.rejects(run(many), /more than 10000 lines/);
-  const ok = setup('\n'.repeat(9_999)); // exactly 10,000 lines
-  assert.equal((await run(ok)).added, 0);
   assert.equal(existsSync(join(big.dir, 'audit.json')), false);
+  await assert.rejects(run(setup('\n'.repeat(10_000) + 'x')), /more than 10000 lines/); // 10,001 lines
+  assert.equal((await run(setup('\n'.repeat(9_999)))).added, 0); // 10,000 lines, no trailing newline
+  assert.equal((await run(setup('\n'.repeat(10_000)))).added, 0); // 10,000 lines + trailing newline
+  assert.equal((await run(setup(`${'#c\n'.repeat(9_999)}${U1}\n`))).added, 1);
 });
 
-test('fast: the delay runs between fetches but not before the first', async () => {
+/** Replace the delay timer by a zero wait, recording each delay; other timers run normally. */
+async function delaysOf(list: string, delayMs?: number): Promise<number[]> {
+  const s = setup(list);
+  const waits: number[] = [];
+  const real = globalThis.setTimeout;
+  mock.method(globalThis, 'setTimeout', (fn: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms === 2000 || ms === 7) { waits.push(ms); return real(fn, 0); }
+    return real(fn, ms, ...rest);
+  });
+  try {
+    await collect({ dir: s.dir, list: s.listPath, fetchPage: s.fetchPage, ...(delayMs === undefined ? {} : { delayMs }) });
+  } finally {
+    mock.restoreAll();
+  }
+  return waits;
+}
+
+test('delay: default 2000 ms between fetches only, none before the first, none when delayMs is 0', async () => {
+  const three = `${U1}\n${U2}\nhttps://c.example.com/3`;
+  assert.deepEqual(await delaysOf(three), [2000, 2000]);
+  assert.deepEqual(await delaysOf(three, 7), [7, 7]);
+  assert.deepEqual(await delaysOf(U1), []);
+  assert.deepEqual(await delaysOf(three, 0), []);
+});
+
+const MIB10 = 10 * 1024 * 1024;
+
+test('reused p-files: valid is kept and not fetched; directory, symlinks, oversized and Shopify are skipped, run continues', async () => {
+  const urls = [1, 2, 3, 4, 5, 6].map((n) => `https://r.example.com/${n}`);
+  const s = setup(urls.join('\n'));
+  mkdirSync(s.dir, { recursive: true });
+  const outside = join(tempDir('pg-collect-out-'), 'o.html');
+  writeFileSync(outside, PRODUCT);
+  writeFileSync(join(s.dir, name(urls[0]!)), PRODUCT); // valid
+  mkdirSync(join(s.dir, name(urls[1]!))); // directory
+  symlinkSync(join(s.dir, 'nowhere.html'), join(s.dir, name(urls[2]!))); // dangling
+  symlinkSync(outside, join(s.dir, name(urls[3]!))); // symlink to a file
+  writeFileSync(join(s.dir, name(urls[4]!)), 'x'.repeat(MIB10 + 1));
+  writeFileSync(join(s.dir, name(urls[5]!)), '<a href="https://x.myshopify.com">');
+  const r = await run(s);
+  assert.deepEqual(s.fetched, []);
+  assert.deepEqual(reasons(r), [
+    '2:saved page is not a regular file', '3:saved page is not a regular file', '4:saved page is not a regular file',
+    `5:file is larger than ${MIB10} bytes`, '6:looks like Shopify',
+  ]);
+  assert.deepEqual(manifest(s.dir).pages, [{ file: name(urls[0]!), url: urls[0], role: 'own' }]);
+  assert.equal(runAudit({ dir: s.dir }).report.pages.length, 1);
+});
+
+test('the manifest never passes 1 MiB: the entry at the exact limit is kept, one byte more is skipped', async () => {
+  const entryFor = (pad: number) => `https://big.example.com/${'a'.repeat(pad)}`;
+  const probe = setup(entryFor(1000));
+  await run(probe);
+  const base = readFileSync(join(probe.dir, 'audit.json')).length;
+  const exact = 1000 + MAX_MANIFEST_BYTES - base;
+  const okRun = setup(`${entryFor(exact)}\n${U1}`);
+  // the list itself must stay under its own 1 MiB cap: the entry is bigger than its line, so this holds
+  const ok = await run(okRun);
+  assert.equal(readFileSync(join(okRun.dir, 'audit.json')).length, MAX_MANIFEST_BYTES);
+  assert.deepEqual(reasons(ok), ['2:manifest full (1 MiB)']);
+  assert.equal(runAudit({ dir: okRun.dir }).report.pages.length, 1);
+  assert.equal((await run(okRun)).kept, 1); // a second collect can read it
+  const over = setup(entryFor(exact + 1));
+  assert.deepEqual(reasons(await run(over)), ['1:manifest full (1 MiB)']);
+  assert.equal(existsSync(join(over.dir, 'audit.json')), false);
+  assert.equal(existsSync(join(over.dir, name(entryFor(exact + 1)))), false, 'a refused page is not saved');
+});
+
+test('bad FIRECRAWL env: AuditInputError once, earlier FILE lines still written', async () => {
+  const s = setup(`${U1}\tsaved.html\n${U2}\nhttps://c.example.com/3`);
+  mkdirSync(s.dir, { recursive: true });
+  writeFileSync(join(s.dir, 'saved.html'), PRODUCT);
+  const old = process.env.FIRECRAWL_API_URL;
+  process.env.FIRECRAWL_API_URL = 'ftp://nope';
+  try {
+    await assert.rejects(collect({ dir: s.dir, list: s.listPath, delayMs: 0 }), (e: Error) => e instanceof AuditInputError && /FIRECRAWL_API_URL/.test(e.message));
+  } finally {
+    if (old === undefined) delete process.env.FIRECRAWL_API_URL; else process.env.FIRECRAWL_API_URL = old;
+  }
+  assert.deepEqual(manifest(s.dir).pages, [{ file: 'saved.html', url: U1, role: 'own' }]);
+});
+
+test('duplicate files: a kept entry and a FILE line naming the same file are never listed twice', async () => {
+  const s = setup('');
+  mkdirSync(s.dir, { recursive: true });
+  writeFileSync(join(s.dir, 'kept.html'), PRODUCT);
+  writeFileSync(join(s.dir, 'audit.json'), JSON.stringify({ pages: [{ file: 'kept.html', url: 'https://k.example.com/', role: 'own' }] }));
+  symlinkSync(join(s.dir, 'kept.html'), join(s.dir, 'alias.html'));
+  writeFileSync(s.listPath, `${U2}\talias.html\n${U1}\n`);
+  const r = await run(s);
+  assert.deepEqual(reasons(r), ['1:file already in the manifest']);
+  assert.equal(runAudit({ dir: s.dir }).report.pages.length, 2);
+});
+
+test('a fetched page that fails validation is skipped with a fixed reason', async () => {
+  const s = setup(U1);
+  const r = await run(s, async (url) => ({ url, capturedAt: 'yesterday', contentType: 'text/html', body: PRODUCT }));
+  assert.deepEqual(reasons(r), ['1:fetch returned an invalid page']);
+});
+
+test('body byte cap: exactly 10 MiB accepted, one more rejected, multibyte counted in bytes', async () => {
+  const urls = ['https://m.example.com/1', 'https://m.example.com/2', 'https://m.example.com/3'];
+  const s = setup(urls.join('\n'));
+  const bodies = ['x'.repeat(MIB10), 'x'.repeat(MIB10 + 1), '\u00e9'.repeat(MIB10 / 2 + 1)]; // 3rd: 2 bytes per char
+  const r = await run(s, async (url) => ({ url, capturedAt: CAPTURED_AT, contentType: 'text/html', body: bodies[urls.indexOf(url)]! }));
+  assert.deepEqual(reasons(r), [`2:page is larger than ${MIB10} bytes`, `3:page is larger than ${MIB10} bytes`]);
+  assert.equal(r.added, 1);
+});
+
+test('resume leaves audit.json byte-identical', async () => {
   const s = setup(`${U1}\n${U2}`);
-  const t = Date.now();
-  await collect({ dir: s.dir, list: s.listPath, fetchPage: s.fetchPage, delayMs: 200 });
-  const ms = Date.now() - t;
-  assert.ok(ms >= 190 && ms < 380, `waited ${ms} ms`);
+  await run(s);
+  const before = readFileSync(join(s.dir, 'audit.json'));
+  await run(s);
+  assert.deepEqual(readFileSync(join(s.dir, 'audit.json')), before);
+});
+
+test('an existing audit.json that is a symlink out of the folder is rejected', async () => {
+  const s = setup(U1);
+  mkdirSync(s.dir, { recursive: true });
+  const outside = join(tempDir('pg-collect-out-'), 'm.json');
+  writeFileSync(outside, JSON.stringify({ pages: [{ file: 'a.html', url: U2, role: 'own' }] }));
+  symlinkSync(outside, join(s.dir, 'audit.json'));
+  await assert.rejects(run(s), /manifest is outside the directory/);
+  assert.deepEqual(s.fetched, []);
+});
+
+test('no temp files are left behind after a run', async () => {
+  const s = setup(`${U1}\n${U2}`);
+  await run(s);
+  assert.deepEqual(readdirSync(s.dir).filter((f) => f.startsWith('.')), []);
 });

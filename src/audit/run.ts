@@ -13,7 +13,7 @@ import { auditSite } from './site.ts';
 
 export class AuditInputError extends Error {}
 
-const MAX_MANIFEST_BYTES = 1024 * 1024;
+export const MAX_MANIFEST_BYTES = 1024 * 1024;
 export const MAX_PAGE_BYTES = 10 * 1024 * 1024;
 const MAX_BASELINE_BYTES = 64 * 1024 * 1024; // 10,000 pages x 11 checks stays well under this
 const MAX_ENTRIES = 10_000;
