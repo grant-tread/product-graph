@@ -83,6 +83,29 @@ test('repeat runs are byte-identical in text and JSON', () => {
     assert.ok(a.stdout.length > 0);
     assert.equal(a.stdout, b.stdout);
   }
+  const text = audit(MANIFEST, 'text').stdout;
+  assert.match(text, /^product-graph audit: score 82\/100 \(pass 8, warn 1, fail 2, skip 2, info 0\)\n/);
+  assert.match(text, /^ {2}FAIL {2}text\.price {2}/m);
+  assert.match(text, /^ {2}FAIL {2}tokens\.answerAt {2}/m);
+  assert.match(text, /^ {2}WARN {2}site\.identity {2}/m);
+});
+
+test('a gtin conflict between two pages fails site.identity and exits 1', () => {
+  const dir = tempDir('pg-e2e-audit-');
+  const read = (f: string) => readFileSync(join(FIXTURES, f), 'utf8');
+  // C gets A's gtin but keeps a different mpn: one gtin, two brand+mpn keys, and A is own.
+  const c = read('shop-c-kettle.html').replace('4006381333955', '4006381333948').replace('BK-200', 'BK-300');
+  writeFileSync(join(dir, 'shop-a-kettle.html'), read('shop-a-kettle.html'));
+  writeFileSync(join(dir, 'shop-b-kettle.html'), read('shop-b-kettle.html'));
+  writeFileSync(join(dir, 'shop-c-kettle.html'), c);
+  const r = cli('audit', dir, '--manifest', MANIFEST, '--format', 'json');
+  assert.equal(r.status, 1, r.stderr);
+  const site = JSON.parse(r.stdout).site.find((s: Check) => s.id === 'site.identity');
+  assert.equal(site.status, 'fail');
+  assert.deepEqual(site.value, {
+    conflicts: [{ key: 'gtin', value: '04006381333948', files: ['shop-a-kettle.html', 'shop-c-kettle.html'] }],
+    ownWithoutKey: [],
+  });
 });
 
 test('changing the expected price gives exit 1 and a truth.match fail', () => {

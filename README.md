@@ -235,7 +235,7 @@ Page checks run on every page. Only `own` pages are scored; competitor pages are
 | `identity.gtin` | 1 | pass if the GS1 check digit is right, else fail; skip if no gtin |
 | `offer.price` | 3 | pass if the product has an offer with a price, else fail |
 | `offer.availability` | 2 | pass if every offer states availability, warn if some, fail if none |
-| `sources.agree` | 3 | each extractor that finds a product is compared with the first one on price, currency, gtin, availability: fail if price, currency or gtin differ, warn if only availability differs; skip with fewer than two sources |
+| `sources.agree` | 3 | each extractor that finds a product is compared with the first one on price, currency, gtin, availability: fail if price, currency or gtin differ, warn if only availability differs; skip with fewer than two sources. A price equal to any record's price of the first source is not a difference, because variant pages list one record per variant and Open Graph shows the default one |
 | `text.price` | 2 | pass if the price appears in the visible text (found by number, `159.00` is not `59.00`), else fail |
 | `truth.match` | 4 | compares the page with `expected`: fail if gtin, price, currency or availability differ, warn if name, brand, mpn or sku differ; skip without expected values |
 | `variants.count` | 2 | pass if the number of products equals `expected.variants`, else fail; skip without it |
@@ -278,7 +278,7 @@ competitor changing cannot fail your CI. Output is byte-identical between runs.
 
 The manifest, the baseline and the pages are untrusted input.
 
-- Every read is bounded: manifest and baseline 1 MiB, pages 10 MiB, at most 10,000 entries. FIFOs, devices and
+- Every read is bounded: manifest 1 MiB, baseline 64 MiB, pages 10 MiB, at most 10,000 entries. FIFOs, devices and
   directories are rejected, never read.
 - Pages must resolve, by real path, inside `<dir>`; `..`, absolute paths and symlinks pointing out exit 2. The
   default `<dir>/audit.json` is confined the same way. An explicit `--manifest` or `--baseline` path is the
@@ -342,6 +342,16 @@ P  price 0.900 (30)  availability 1.000 (30)  gtin 1.000 (12)  compare 0.750 (12
 D  price 0.667 (30)  availability 0.767 (30)  gtin 1.000 (12)  compare 0.250 (12)
 ```
 
+The gaps mostly come from corpus design: Open Graph pages carry no GTIN, 3 pages are deliberately broken
+(stale JSON-LD price), and visible text never shows the GTIN. The table tests the harness; it is not evidence
+for a product claim.
+
+Columns: `arm` is the arm id; `tasks` the number of tasks asked; `correct` how many were graded correct;
+`accuracy` is correct divided by tasks, 3 decimals; `median_tokens` and `total_tokens` are the estimated tokens
+of the context given to the arm per task (median, and sum over all tasks). The header labels are right-aligned
+over their columns. Under `accuracy by family`, each arm has one line of entries `<family> <accuracy> (<tasks>)`,
+where the number in parentheses is the number of tasks in that family; a family with no tasks prints `-`.
+
 `--format json` prints `{"rows": [...]}`. Two runs are byte-identical. Any error exits 2 with `bench: internal error (<name>)`.
 
 ### What it proves, and what it does not
@@ -356,13 +366,16 @@ known-wrong value does. Matches are whole numbers or words, case-insensitive.
 - Availability tasks have no distractors; they grade presence only.
 - Visible text never shows the GTIN, so B and R score 0 on gtin. That comes from the corpus design, not an arm bug.
 - A context that mixes a right value with a known-wrong one is graded wrong by design. A and P lose the
-  broken-page price tasks because the stale JSON-LD price is the distractor.
-- D's lower score comes from Open Graph pages being outside the GTIN graph (they carry no GTIN), not from D giving wrong prices.
+  broken-page price tasks (3 each) and broken-page compare tasks (3 each) because the stale JSON-LD price is
+  the distractor. D loses those too: it returns the stale JSON-LD price.
+- D's misses (measured on the shipped catalog) have two sources. Open Graph pages carry no GTIN and drop out of
+  the graph: 7 price tasks, 7 availability tasks and 6 compare tasks. Broken pages: 3 price tasks and 3 compare
+  tasks, where D returns the stale price.
 - A price glued to a currency code, such as `USD59.00`, is not found. Planned for a later iteration.
 - Arm C skips JSON-LD inside comments or `<template>` elements, or after an unclosed `<svg>` or `<style>`, while
   the extractor still reads it, so C can differ from P and D on such pages.
-- `<title>` and `<textarea>` are not read as plain text, and `<del>69.00</del><ins>59.00</ins>` with nothing
-  between them reads `69.0059.00`.
+- Visible text keeps `<title>` text and treats `<textarea>` as an ordinary tag, and
+  `<del>69.00</del><ins>59.00</ins>` with nothing between them reads `69.0059.00`.
 - Token counts are length divided by 4, rounded up: relative only.
 
 ## Risks and open questions
