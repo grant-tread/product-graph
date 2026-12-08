@@ -149,3 +149,184 @@ for (const [name, make, check] of hostile) {
     check(r);
   });
 }
+
+// ---- attributes and mapping (T47b) ----
+const OFFER = 'itemprop="offers" itemscope itemtype="https://schema.org/Offer"';
+const AGG = 'itemprop="offers" itemscope itemtype="https://schema.org/AggregateOffer"';
+const cur = '<meta itemprop="priceCurrency" content="USD">';
+const nameOf1 = (inner: string): string | undefined => run(`${PRODUCT}${inner}</div>`)[0]?.name;
+const skuOf = (inner: string): string | null | undefined => run(`${PRODUCT}<b itemprop="name">A</b>${inner}</div>`)[0]?.sku;
+
+test('src and href tags other than img and a feed image', () => {
+  const cases: Array<[string, string]> = [
+    ['source', '<source itemprop="image" src="/x.jpg">'],
+    ['audio', '<audio itemprop="image" src="/x.jpg"></audio>'],
+    ['video', '<video itemprop="image" src="/x.jpg"></video>'],
+    ['embed', '<embed itemprop="image" src="/x.jpg">'],
+    ['iframe', '<iframe itemprop="image" src="/x.jpg"></iframe>'],
+    ['area', '<area itemprop="image" href="/x.jpg">'],
+  ];
+  for (const [tag, html] of cases) {
+    const r = run(`${PRODUCT}<b itemprop="name">A</b>${html}</div>`);
+    assert.deepEqual(r[0]!.images, ['https://shop.example.com/x.jpg'], tag);
+  }
+});
+
+test('attributes separated by tab, LF, CR and FF', () => {
+  for (const ws of ['\t', '\n', '\r', '\f']) {
+    const r = run(`<div${ws}itemscope${ws}itemtype="https://schema.org/Product"><meta${ws}itemprop="name"${ws}content="A"></div>`);
+    assert.equal(r[0]?.name, 'A', JSON.stringify(ws));
+  }
+});
+
+test('what starts a tag: only an ASCII letter', () => {
+  for (const t of ['a <3 b', 'a <_ b', 'a <{ b', 'a <é b', 'a <@ b', 'a <[ b', 'a <` b', 'a </3 b', 'a </_ b', 'a </{ b', 'a </@ b', 'a </[ b', 'a </` b']) {
+    assert.equal(nameOf1(`<span itemprop="name">${t}</span>`), t, t);
+  }
+  for (const t of ['A', 'Z', 'a', 'z']) {
+    assert.equal(nameOf1(`<${t} itemprop="name">X</${t}>tail`), 'X', t);
+  }
+  assert.equal(skuOf('<span itemprop="sku">12</span>'), '12');
+});
+
+test('itemtype lists: any listed type counts; the host must be a whole URL', () => {
+  const mk = (types: string) => run(`<div itemscope itemtype="${types}"><b itemprop="name">A</b></div>`).length;
+  assert.equal(mk('https://schema.org/Thing https://schema.org/Product'), 1);
+  assert.equal(mk('xhttps://schema.org/Product'), 0);
+  assert.equal(mk('ftp://schema.org/Product'), 0);
+  assert.equal(mk('http://schema.org/Product'), 1);
+});
+
+test('itemprop and itemtype keep at most 10 words', () => {
+  assert.deepEqual(run(`${PRODUCT}<b itemprop="a b c d e f g h i j name">A</b></div>`), []);
+  assert.equal(nameOf1('<b itemprop=" a b c d e f g h i name">A</b>'), 'A');
+  const t = (n: number) => Array.from({ length: n }, (_, i) => `x${i}`).join(' ');
+  assert.equal(run(`<div itemscope itemtype="${t(10)} https://schema.org/Product"><b itemprop="name">A</b></div>`).length, 0);
+  assert.equal(run(`<div itemscope itemtype=" ${t(9)} https://schema.org/Product"><b itemprop="name">A</b></div>`).length, 1);
+});
+
+test('a nested Product without itemprop is a second product', () => {
+  const r = run(`${PRODUCT}<b itemprop="name">Outer</b><div itemscope itemtype="https://schema.org/Product"><b itemprop="name">Inner</b></div></div>`);
+  assert.deepEqual(r.map((p) => p.name), ['Outer', 'Inner']);
+});
+
+test('attribute syntax: spaces around =, trailing slash, name terminators', () => {
+  for (const m of ['<meta itemprop ="name" content="A">', '<meta itemprop= "name" content="A">', '<meta itemprop = "name" content = "A">',
+    '<meta itemprop="name" content="A" />', '<meta itemprop="name" content="A" x/>', '<meta itemprop="name"content="A">']) {
+    assert.equal(nameOf1(m), 'A', m);
+  }
+  assert.equal(nameOf1('<span itemprop="name" hidden>X</span>'), 'X');
+  assert.equal(run('<div itemscope/ itemtype="https://schema.org/Product"><b itemprop="name">A</b></div>').length, 1);
+  assert.equal(run('<div itemtype="https://schema.org/Product" itemscope><b itemprop="name">A</b></div>').length, 1);
+  assert.equal(run('<div itemscope=x itemtype="https://schema.org/Product"><b itemprop="name">A</b></div>').length, 1);
+  assert.deepEqual(run(`${PRODUCT}<meta itemprop="name" content></div>`), []);
+  assert.equal(nameOf1('<meta itemprop="name" content="A" content="B">'), 'A');
+  assert.equal(nameOf1('<meta itemprop="name" content="A" itemprop="sku">'), 'A');
+  assert.equal(nameOf1('<span itemprop="name"><b title="x>">Y</b></span>'), 'Y');
+  assert.equal(nameOf1('<span itemprop="name">/x</span>'), '/x');
+});
+
+test('unterminated quoted attribute or tag at end keeps earlier records', () => {
+  for (const tail of ['<a href="x', "<a href='x", '<a href="x" ', '<a href=', '<a href= ', '<a', '<a x', '<a x=']) {
+    const r = run(`${P}${tail}`);
+    assert.equal(r.length, 1, tail);
+    assert.equal(r[0]!.name, 'A', tail);
+  }
+});
+
+test('time, data and meter take their attribute; other tags use text', () => {
+  assert.equal(skuOf('<time itemprop="sku" datetime="D">t</time>'), 'D');
+  assert.equal(skuOf('<time itemprop="sku">t</time>'), 't');
+  assert.equal(skuOf('<time itemprop="sku" value="V">t</time>'), 't');
+  assert.equal(skuOf('<data itemprop="sku" value="5">five</data>'), '5');
+  assert.equal(skuOf('<meter itemprop="sku" value="5">five</meter>'), '5');
+  assert.equal(skuOf('<data itemprop="sku">five</data>'), 'five');
+  assert.equal(skuOf('<meter itemprop="sku">five</meter>'), 'five');
+  assert.equal(skuOf('<data itemprop="sku" datetime="D">five</data>'), 'five');
+  assert.equal(skuOf('<meter itemprop="sku" datetime="D">five</meter>'), 'five');
+  assert.equal(skuOf('<span itemprop="sku" datetime="D" value="V" src="S" href="H">txt</span>'), 'txt');
+  assert.equal(skuOf('<time itemprop="sku" content="C" datetime="D">t</time>'), 'C');
+});
+
+test('MAX_PROPS 2000 is exact', () => {
+  const fill = (n: number) => '<meta itemprop="x" content="1">'.repeat(n);
+  assert.equal(run(`${PRODUCT}${fill(1999)}<meta itemprop="name" content="A"></div>`)[0]?.name, 'A');
+  assert.deepEqual(run(`${PRODUCT}${fill(2000)}<meta itemprop="name" content="A"></div>`), []);
+});
+
+test('mapping: first text name wins over a nested item; brand as text', () => {
+  const r = run(`${PRODUCT}<div itemprop="name" itemscope itemtype="https://schema.org/Thing"><meta itemprop="name" content="Inner"></div><span itemprop="name">Text</span><span itemprop="brand">Acme</span></div>`);
+  assert.equal(r[0]!.name, 'Text');
+  assert.equal(r[0]!.brand, 'Acme');
+});
+
+test('image limits and shapes', () => {
+  const imgs = (n: number) => Array.from({ length: n }, (_, i) => `<img itemprop="image" src="/i/${i}.jpg">`).join('');
+  assert.equal(run(`${named}${imgs(51)}</div>`)[0]!.images.length, 50);
+  assert.equal(run(`${named}${imgs(50)}</div>`)[0]!.images.length, 50);
+  const obj = (inner: string) => `<div itemprop="image" itemscope itemtype="https://schema.org/ImageObject">${inner}</div>`;
+  const m = (k: string, v: string) => `<meta itemprop="${k}" content="${v}">`;
+  assert.deepEqual(run(`${named}${obj(m('url', '/u.jpg'))}</div>`)[0]!.images, ['https://shop.example.com/u.jpg']);
+  assert.deepEqual(run(`${named}${obj(m('contentUrl', '/c.jpg'))}</div>`)[0]!.images, ['https://shop.example.com/c.jpg']);
+  assert.deepEqual(run(`${named}${obj(m('url', '/u.jpg') + m('contentUrl', '/c.jpg'))}</div>`)[0]!.images, ['https://shop.example.com/u.jpg']);
+  assert.deepEqual(run(`${named}${obj('')}</div>`)[0]!.images, []);
+  const d = run(`${named}<img itemprop="image" src="data:image/png;base64,AAAA"></div>`);
+  assert.equal(d.length, 1);
+  assert.deepEqual(d[0]!.images, []);
+});
+
+test('offers: missing price or currency, plain text, untyped items', () => {
+  const price = '<meta itemprop="price" content="3">';
+  assert.deepEqual(run(`${named}<div ${OFFER}>${cur}</div></div>`)[0]!.offers, []);
+  assert.deepEqual(run(`${named}<div ${OFFER}>${price}</div></div>`)[0]!.offers, []);
+  assert.deepEqual(run(`${named}<span itemprop="offers">${price}text</span></div>`)[0]!.offers, []);
+  assert.deepEqual(run(`${named}<div itemprop="offers" itemscope>${price}${cur}</div></div>`)[0]!.offers, []);
+  assert.deepEqual(run(`${named}<div ${OFFER}>${price}${cur}</div><div ${OFFER}>${cur}</div></div>`)[0]!.offers.map((o) => o.price), ['3']);
+});
+
+test('AggregateOffer: text or non-Offer inner offers fall back to lowPrice', () => {
+  const low = '<meta itemprop="lowPrice" content="1">';
+  const inner = '<meta itemprop="price" content="5">';
+  assert.deepEqual(run(`${named}<div ${AGG}>${low}${cur}<span itemprop="offers">x</span></div></div>`)[0]!.offers.map((o) => o.price), ['1']);
+  assert.deepEqual(run(`${named}<div ${AGG}>${low}${cur}<div itemprop="offers" itemscope itemtype="https://schema.org/Thing">${inner}${cur}</div></div></div>`)[0]!.offers.map((o) => o.price), ['1']);
+});
+
+test('Offer with both lowPrice and price uses price', () => {
+  const both = '<meta itemprop="lowPrice" content="1"><meta itemprop="price" content="2">';
+  assert.deepEqual(run(`${named}<div ${OFFER}>${both}${cur}</div></div>`)[0]!.offers.map((o) => o.price), ['2']);
+  assert.deepEqual(run(`${named}<div ${AGG}>${cur}<div ${OFFER}>${both}${cur}</div></div></div>`)[0]!.offers.map((o) => o.price), ['2']);
+});
+
+test('product count and extractor name', () => {
+  assert.equal(microdataExtractor.name, 'microdata');
+  assert.equal(run(`${named}</div>`.repeat(51)).length, 50);
+  assert.equal(run(`${named}</div>`.repeat(50)).length, 50);
+});
+
+// ---- T47b fix round 1 ----
+test('a stray slash before an attribute name is skipped', () => {
+  assert.equal(run('<div /itemscope itemtype="https://schema.org/Product"><b itemprop="name">A</b></div>').length, 1);
+  assert.equal(nameOf1('<meta/itemprop="name"/content="A">'), 'A');
+});
+
+test('itemtype scheme and host are case-insensitive', () => {
+  assert.equal(run('<div itemscope itemtype="HTTPS://SCHEMA.ORG/PRODUCT"><b itemprop="name">A</b></div>').length, 1);
+});
+
+test('an unquoted attribute value is capped at 10000 chars', () => {
+  assert.equal(nameOf1(`<meta itemprop="name" content=${'n'.repeat(10500)}>`)?.length, 10000);
+});
+
+test('AggregateOffer without inner offers reads lowPrice before price', () => {
+  const both = '<meta itemprop="lowPrice" content="1"><meta itemprop="price" content="2">';
+  assert.deepEqual(run(`${named}<div ${AGG}>${both}${cur}</div></div>`)[0]!.offers.map((o) => o.price), ['1']);
+});
+
+test('brand and seller names are entity-decoded', () => {
+  const r = run(`${named}<span itemprop="brand">A &amp; B</span></div>`);
+  assert.equal(r[0]!.brand, 'A & B');
+  const b = run(`${named}<div itemprop="brand" itemscope itemtype="https://schema.org/Brand"><span itemprop="name">C &amp; D</span></div></div>`);
+  assert.equal(b[0]!.brand, 'C & D');
+  const s = run(`${named}<div ${OFFER}><meta itemprop="price" content="3">${cur}<span itemprop="seller">E &amp; F</span></div></div>`);
+  assert.equal(s[0]!.offers[0]!.seller, 'E & F');
+});
