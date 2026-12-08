@@ -32,7 +32,8 @@ test('style and template bodies are skipped', () => {
 test('script body is dropped from text and skipped', () => {
   assert.deepEqual(names(`${P}<b itemprop="name">A<script>x</script>B</b></div>`), ['AB']);
   assert.deepEqual(names(`${P}<b itemprop="name">A<script>x>${P}</script>B</b></div>`), ['AB']);
-  assert.deepEqual(names(`${P}<b itemprop="name">A<script/>B</b></div>`), ['AB']);
+  assert.deepEqual(names(`${P}<b itemprop="name">A<script/>B</b></div>`), ['A']);
+  assert.deepEqual(names(`${P}<b itemprop="name">A<script/>x</script>B</b></div>`), ['AB']);
 });
 
 test('unterminated script keeps earlier records', () => {
@@ -156,4 +157,25 @@ test('cut-off input keeps the text of a name element still open', () => {
   assert.deepEqual(names(`${P}<b itemprop="name">A<script>x</script`), ["A"]);
   assert.deepEqual(names(`${P}<b itemprop="name">A<script>x</script `), ["A"]);
   assert.deepEqual(names(`${P}<b itemprop="name">A<script>x`), ['A']);
+});
+
+test('self-closing raw-text tags open raw text', () => {
+  for (const t of ['script', 'style', 'template']) {
+    assert.deepEqual(names(`<${t}/>${P}${NAME}</div></${t}>`), [], t);
+  }
+});
+
+test('slash on a non-void tag opens a frame', () => {
+  assert.deepEqual(names(`${P}<span itemprop="name"/>X</span></div>`), ['X']);
+  assert.deepEqual(names(`${'<div/>'.repeat(63)}${P}${META}</div>`), ['A']);
+  assert.deepEqual(names(`${'<div/>'.repeat(64)}${P}${META}</div>`), []);
+});
+
+test('slash inside svg stays open until the svg closes', () => {
+  assert.deepEqual(names(`${P}<svg>${'<path d="x"/>'.repeat(70)}</svg>${NAME}</div>`), ['A']);
+});
+
+test('slash on void tags still takes no depth', () => {
+  assert.deepEqual(names(`${P}<meta itemprop="name" content="A"/></div>`), ['A']);
+  assert.deepEqual(names(`${'<br/>'.repeat(70)}${P}${NAME}</div>`), ['A']);
 });

@@ -50,7 +50,6 @@ function words(s: string | undefined, max: number): string[] {
 interface Tag {
   readonly attrs: Map<string, string>;
   readonly end: number; // index after '>'
-  readonly selfClosing: boolean;
 }
 
 // Single forward pass over the tag; null when the tag never terminates.
@@ -61,7 +60,7 @@ function parseAttrs(html: string, from: number): Tag | null {
   for (;;) {
     while (i < n && (isSpace(html.charCodeAt(i)) || html.charCodeAt(i) === 47)) i++;
     if (i >= n) return null;
-    if (html.charCodeAt(i) === 62) return { attrs, end: i + 1, selfClosing: html.charCodeAt(i - 1) === 47 };
+    if (html.charCodeAt(i) === 62) return { attrs, end: i + 1 };
     const s = i;
     i++; // always progress, even on a stray '='
     for (let c = html.charCodeAt(i); i < n && !isSpace(c) && c !== 61 && c !== 62 && c !== 47; c = html.charCodeAt(i)) i++;
@@ -168,13 +167,13 @@ function scan(html: string): readonly Item[] {
     if (tag === null) { textStart = n; break; }
     pos = textStart = tag.end;
     if (RAW_TEXT.has(name)) {
-      if (tag.selfClosing) continue;
       const after = rawSkip(name, tag.end);
       if (after === -1) { textStart = n; break; }
       pos = textStart = after;
       continue;
     }
-    const isVoid = VOID.has(name) || tag.selfClosing;
+    // shortcut: <path/> inside <svg> stays open until </svg>; track foreign content if a real page needs it
+    const isVoid = VOID.has(name);
     // browsers close a same-named open sibling here; keeps flat lists from counting as nesting
     if (overflow === 0 && IMPLIED_END.has(name) && stack.length > 0 && stack[stack.length - 1]!.tag === name) pop();
     if (overflow > 0 || (!isVoid && stack.length >= MAX_DEPTH)) {
