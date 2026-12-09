@@ -11,6 +11,8 @@ const MAX_PROPS = 2000; // per item
 const MAX_CANDIDATES = 10000;
 const MAX_IMAGES = 50;
 const MAX_NAMES = 10;
+const MAX_PRICE_SPECS = 10;
+const TYPE_PREFIX_RE = /^(?:(?:https?:)?\/\/)?(?:www\.)?schema\.org\//i;
 const GTIN_KEYS = ['gtin', 'gtin14', 'gtin13', 'gtin12', 'gtin8'] as const;
 const WANTED = new Set(['itemscope', 'itemtype', 'itemprop', 'content', 'href', 'src', 'datetime', 'value']);
 const VOID = new Set([
@@ -40,7 +42,8 @@ const isSpace = (c: number): boolean => c === 32 || c === 9 || c === 10 || c ===
 const isLetter = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 
 function isType(item: Item, name: string): boolean {
-  return item.types.some((t) => /^https?:\/\//i.test(t) && t.toLowerCase().endsWith(`schema.org/${name.toLowerCase()}`));
+  const want = name.toLowerCase();
+  return item.types.some((t) => TYPE_PREFIX_RE.test(t) && t.replace(TYPE_PREFIX_RE, '').toLowerCase() === want);
 }
 
 function words(s: string | undefined, max: number): string[] {
@@ -246,8 +249,17 @@ function imagesOf(p: Item, base: string): readonly string[] {
 }
 
 function offerOf(o: Item, base: string, aggregate: boolean): OfferRecord | null {
-  const price = (aggregate ? priceOf(firstText(o, 'lowPrice')) : null) ?? priceOf(firstText(o, 'price'));
-  const cur = currencyOf(firstText(o, 'priceCurrency'));
+  let price = (aggregate ? priceOf(firstText(o, 'lowPrice')) : null) ?? priceOf(firstText(o, 'price'));
+  let cur = currencyOf(firstText(o, 'priceCurrency'));
+  if (price === null) {
+    const spec = valuesOf(o, 'priceSpecification').slice(0, MAX_PRICE_SPECS).find(
+      (s): s is Item => typeof s !== 'string' && valuesOf(s, 'priceType').length === 0 && priceOf(firstText(s, 'price')) !== null,
+    );
+    if (spec !== undefined) {
+      price = priceOf(firstText(spec, 'price'));
+      cur ??= currencyOf(firstText(spec, 'priceCurrency'));
+    }
+  }
   if (price === null || cur === null) return null;
   const url = firstText(o, 'url');
   return {

@@ -301,6 +301,8 @@ The manifest, the baseline and the pages are untrusted input.
 - Names are trimmed, not whitespace-collapsed.
 - Manifest truth is matched to the first product on the page, not to a chosen variant.
 - European formats (`59,00 €`, `1.299,00 €`, `1 299 €`) are found. Swiss `1'299.00` is not.
+- Microdata: an offer with no `price` takes it from `priceSpecification`, by the same rule as JSON-LD.
+- Microdata: `itemtype` may be `http://`, `https://`, `//` or bare `schema.org/Name`; other hosts do not count.
 - JSON-LD: an offer with no `price` takes it from `priceSpecification`: the first of the first 10 entries that has no `priceType` and a valid price.
 - JSON-LD: `@type` may be a full schema.org URL (`https://schema.org/Product`).
 - JSON-LD: a product under `mainEntity` is found.
