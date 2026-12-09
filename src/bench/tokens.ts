@@ -178,7 +178,9 @@ function firstStandalone(text: string, pattern: RegExp, price: string, normalize
     const end = m.index + m[0].length;
     if (isStandalone(text, m.index, end) && comparePrice(normalize(m[0]), price) === 0) return m.index;
     // A glued match (`PRTICR000 362,90`): its first digit run belongs to the word, rescan right after it.
-    if (glued(text, m.index)) re.lastIndex = m.index + /^\d+/.exec(m[0])![0].length;
+    // Only a space after that run is a word boundary; after `,` or `.` (`EU42,5 129,95`) go on after the whole match.
+    const run = /^\d+/.exec(m[0])![0].length;
+    if (glued(text, m.index) && m[0][run] === ' ') re.lastIndex = m.index + run;
   }
   return -1;
 }

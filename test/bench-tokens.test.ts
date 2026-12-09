@@ -422,3 +422,25 @@ test('priceIndex linear: 400,000 glued groups', () => {
     assert.ok(ms < 2000, `took ${ms} ms`);
   }
 });
+
+test('priceIndex: a glued decimal before a grouped price does not swallow it', () => {
+  assert.equal(priceIndex('EU42,5 129,95 €', '129.95'), 7);
+  assert.equal(priceIndex('Rohr Ø12,5 100,00 €', '100'), 11);
+});
+
+test('auditPage: glued decimal size before the price still passes text.price', () => {
+  const ld = JSON.stringify({ '@type': 'Product', name: 'Schuh', offers: { '@type': 'Offer', price: '129.95', priceCurrency: 'EUR' } });
+  const results = auditPage({
+    url: 'https://shop.test/p/1', capturedAt: '2026-01-01T00:00:00.000Z', contentType: 'text/html',
+    body: `<html><body><script type="application/ld+json">${ld}</script><p>Größe EU42,5</p><p>129,95 €</p></body></html>`,
+  }, undefined);
+  assert.equal(results.find((r) => r.id === 'text.price')!.status, 'pass');
+});
+
+test('priceIndex linear: a long glued digit run', () => {
+  const texts = ['A' + '1'.repeat(200000) + ' 129,95 €', 'A1 ' + '111 '.repeat(100000) + '129,95 €', 'A' + '1'.repeat(200000) + ',5 129,95 €'];
+  for (const text of texts) {
+    const ms = cpuMs(() => priceIndex(text, '129.95'));
+    assert.ok(ms < 1000, `took ${ms} ms`);
+  }
+});
