@@ -427,6 +427,13 @@ test('an allow that throws on the response check gives the coded fetch error', a
   assert.equal(calls, 2);
 });
 
+test('a thrown null or undefined from allow is a plain fetch error', async () => {
+  for (const thrown of [null, undefined]) {
+    const allow = () => { throw thrown; };
+    await rejects(fetchPlain('http://127.0.0.1:1/', {}, { allow }), 'fetch failed');
+  }
+});
+
 test('the media type is trimmed before the parameter', async () => {
   const s = await serve((_q, res) => { res.setHeader('Content-Type', 'text/html ; charset=utf-8'); res.end('ok'); });
   assert.equal((await fetchPlain(`http://127.0.0.1:${s.port}/`, {}, loopbackOnly)).body, 'ok');
