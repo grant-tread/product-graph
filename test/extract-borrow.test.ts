@@ -163,3 +163,44 @@ test('borrow: hostile 50 products without offers and a priced Open Graph block',
   assert.ok(out.every((r) => r.offers.length === 0));
   assert.ok(ms < 2000, `took ${ms} ms`);
 });
+
+test('borrow: the whole borrowed offer is pinned, borrowedFrom last', () => {
+  const offers = extractProducts(page(MD + OG))[0]!.offers;
+  assert.deepEqual(offers, [{
+    price: '93.00', priceCurrency: 'USD', availability: null, seller: null, url: null, borrowedFrom: 'opengraph',
+  }]);
+  assert.equal(JSON.stringify(offers),
+    '[{"price":"93.00","priceCurrency":"USD","availability":null,"seller":null,"url":null,"borrowedFrom":"opengraph"}]');
+});
+
+test('borrow: a GTIN conflict skips that donor and later donors are still tried', () => {
+  const g1 = '04006381333931';
+  const g2 = '00012345678905';
+  for (const cg of [g1, null]) {
+    const out = extractProducts(input, [
+      stub('A', [rec([], g1)]), stub('B', [rec([offer('2')], g2)]), stub('C', [rec([offer('3')], cg)]),
+    ]);
+    assert.equal(out[0]!.offers.length, 1);
+    assert.equal(out[0]!.offers[0]!.price, '3');
+    assert.equal(out[0]!.offers[0]!.borrowedFrom, 'C');
+  }
+});
+
+test('borrow: the borrowed record is validated', () => {
+  assert.throws(
+    () => extractProducts(input, [stub('A', [rec([])]), stub('D', [rec([offer('abc')])])]),
+    (e: unknown) => e instanceof ValidationError && e.message.includes('offers[0].price'),
+  );
+});
+
+test('borrow: a donor offer that already has a label gets the donor extractor name', () => {
+  const o = { ...offer('6'), borrowedFrom: 'X' };
+  const out = extractProducts(input, [stub('A', [rec([])]), stub('D', [rec([o])])]);
+  assert.equal(out[0]!.offers[0]!.borrowedFrom, 'D');
+});
+
+test('borrow: an empty borrowedFrom is rejected with the full reason', () => {
+  const bad = rec([{ ...offer('1'), borrowedFrom: '' }]);
+  assert.throws(() => validateProductRecord(bad), (e: unknown) =>
+    e instanceof ValidationError && e.message.includes('offers[0].borrowedFrom: must be a non-empty string when present'));
+});
