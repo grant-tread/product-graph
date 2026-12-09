@@ -18,6 +18,8 @@ export interface PlainDeps {
 
 const DEFAULT_TIMEOUT_MS = 30000;
 const MAX_REDIRECTS = 5;
+const MAX_HEADER_BYTES = 64 * 1024;
+const MAX_LOCATION_CHARS = 16 * 1024;
 const META_PRESCAN_BYTES = 1024;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const HEADERS = {
@@ -99,7 +101,7 @@ export async function fetchPlain(url: string, opts: PlainOptions = {}, deps: Pla
     return new Promise((ok, no) => {
       const mod = u.protocol === 'https:' ? https : http;
       const r = mod.request(u, {
-        method: 'GET', agent: false, headers: HEADERS,
+        method: 'GET', agent: false, headers: HEADERS, maxHeaderSize: MAX_HEADER_BYTES,
         lookup: ((_h: string, o: { all?: boolean }, cb: (...a: unknown[]) => void) =>
           o?.all ? cb(null, [pinned]) : cb(null, pinned.address, pinned.family)) as never,
       }, (res) => {
@@ -129,7 +131,7 @@ export async function fetchPlain(url: string, opts: PlainOptions = {}, deps: Pla
         res.destroy();
         let target: URL;
         const location = res.headers.location;
-        if (!location) throw new CaptureError('bad redirect');
+        if (!location || location.length > MAX_LOCATION_CHARS) throw new CaptureError('bad redirect');
         try { target = new URL(location, cur); } catch { throw new CaptureError('bad redirect'); }
         if (cur.protocol === 'https:' && target.protocol === 'http:') throw new CaptureError('redirect from https to http');
         if (n >= MAX_REDIRECTS) throw new CaptureError('too many redirects');
