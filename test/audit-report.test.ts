@@ -37,7 +37,7 @@ test('score weights each scored check by its CHECKS weight', () => {
   // Score = 100 * (3*1 + 3*0 + 3*0.5) / (3+3+3) = 50.
   const report = buildReport([page('a.html', 'own', { 'extract.found': 'pass', 'identity.key': 'fail', 'offer.price': 'warn' })], []);
   assert.equal(report.score, 50);
-  assert.deepEqual(report.counts, { pass: 1, warn: 1, fail: 1, skip: 8, info: 0 });
+  assert.deepEqual(report.counts, { pass: 1, warn: 1, fail: 1, skip: 9, info: 0 });
 });
 
 test('score is 100 for all pass and 0 for all fail', () => {
@@ -54,7 +54,7 @@ test('info and skip are excluded from the score but counted', () => {
   );
   // Only extract.found (w3, pass) and identity.key (w3, fail) are scored: 100 * 3 / 6 = 50.
   assert.equal(report.score, 50);
-  assert.deepEqual(report.counts, { pass: 1, warn: 0, fail: 1, skip: 8, info: 1 });
+  assert.deepEqual(report.counts, { pass: 1, warn: 0, fail: 1, skip: 9, info: 1 });
 });
 
 test('competitor pages count in neither the score nor the counts', () => {
@@ -66,7 +66,7 @@ test('competitor pages count in neither the score nor the counts', () => {
     [],
   );
   assert.equal(report.score, 100);
-  assert.deepEqual(report.counts, { pass: 1, warn: 0, fail: 0, skip: 10, info: 0 });
+  assert.deepEqual(report.counts, { pass: 1, warn: 0, fail: 0, skip: 11, info: 0 });
 });
 
 test('site checks are scored with their CHECKS weight and counted', () => {
@@ -77,7 +77,7 @@ test('site checks are scored with their CHECKS weight and counted', () => {
     siteWith({ 'site.identity': 'pass', 'site.pricePosition': 'fail' }),
   );
   assert.equal(report.score, 50);
-  assert.deepEqual(report.counts, { pass: 1, warn: 0, fail: 2, skip: 10, info: 0 });
+  assert.deepEqual(report.counts, { pass: 1, warn: 0, fail: 2, skip: 11, info: 0 });
 });
 
 test('site.pricePosition with weight 0 does not move the score', () => {
