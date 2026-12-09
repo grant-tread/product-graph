@@ -76,6 +76,13 @@ for (const [address, expected] of table) {
   });
 }
 
+test('non-string input returns false and never throws', () => {
+  const rule = isPublicAddress as (address: unknown) => boolean;
+  for (const value of [undefined, null, 123, {}, []]) {
+    assert.equal(rule(value), false);
+  }
+});
+
 test('hostile: very long strings are refused fast', () => {
   for (const s of ['a'.repeat(10_000), '1.'.repeat(5_000), ':'.repeat(10_000), '8.8.8.8' + ' '.repeat(10_000)]) {
     assert.equal(isPublicAddress(s), false);

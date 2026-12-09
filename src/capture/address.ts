@@ -20,7 +20,7 @@ globalUnicastV6.addSubnet('2000::', 3, 'ipv6');
 
 /** True only for a bracket-free IP literal that is a public unicast address. */
 export function isPublicAddress(address: string): boolean {
-  if (address.includes('%')) return false;
+  if (typeof address !== 'string' || address.includes('%')) return false;
   const family = isIP(address);
   if (family === 4) return !refusedV4.check(address, 'ipv4');
   if (family === 6) return globalUnicastV6.check(address, 'ipv6') && !refusedV6.check(address, 'ipv6');
