@@ -362,3 +362,35 @@ test('renderJson ends with exactly one newline and round-trips through JSON.pars
   assert.ok(!text.endsWith('\n\n'));
   assert.deepEqual(JSON.parse(text), report);
 });
+
+// ---- T59: fetched ----
+
+const fetchedPage = (file: string, fetcher: 'plain' | 'firecrawl' | undefined, found: CheckStatus, role: 'own' | 'competitor' = 'own'): AuditPage =>
+  ({ ...page(file, role, { 'extract.found': found }), ...(fetcher === undefined ? {} : { fetcher }) });
+
+test('fetched lists plain then firecrawl with their product counts and the exact text line', () => {
+  const report = buildReport([
+    fetchedPage('a', 'firecrawl', 'pass'), fetchedPage('b', 'plain', 'pass'), fetchedPage('c', 'plain', 'fail', 'competitor'),
+    fetchedPage('d', 'plain', 'pass', 'competitor'), fetchedPage('e', undefined, 'pass'),
+  ], []);
+  assert.deepEqual(report.fetched, [{ fetcher: 'plain', pages: 3, withProduct: 2 }, { fetcher: 'firecrawl', pages: 1, withProduct: 1 }]);
+  assert.equal(renderText(report).split('\n\n')[1], 'fetched pages with a product: plain 2 of 3, firecrawl 1 of 1');
+});
+
+test('only firecrawl pages give no plain item, and 0 of N is printed', () => {
+  const report = buildReport([fetchedPage('a', 'firecrawl', 'fail'), fetchedPage('b', 'firecrawl', 'warn')], []);
+  assert.deepEqual(report.fetched, [{ fetcher: 'firecrawl', pages: 2, withProduct: 0 }]);
+  assert.equal(renderText(report).split('\n\n')[1], 'fetched pages with a product: firecrawl 0 of 2');
+});
+
+test('no fetcher on any page leaves fetched out of the JSON and the text', () => {
+  const report = buildReport([page('a.html', 'own', { 'extract.found': 'pass' })], []);
+  assert.equal('fetched' in report, false);
+  assert.doesNotMatch(renderText(report), /fetched/);
+  assert.doesNotMatch(renderJson(report), /fetched|fetcher/);
+});
+
+test('withProduct counts the extract.found check only, not other passing checks', () => {
+  const other = { ...page('a', 'own', { 'identity.key': 'pass', 'extract.found': 'fail' }), fetcher: 'plain' as const };
+  assert.deepEqual(buildReport([other], []).fetched, [{ fetcher: 'plain', pages: 1, withProduct: 0 }]);
+});

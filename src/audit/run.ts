@@ -18,7 +18,7 @@ export const MAX_PAGE_BYTES = 10 * 1024 * 1024;
 const MAX_BASELINE_BYTES = 64 * 1024 * 1024; // 10,000 pages x 11 checks stays well under this
 const MAX_ENTRIES = 10_000;
 const CONTROL_CHARS = /[\x00-\x1f\x7f\p{Cf}\u2028\u2029\u0085]/u; // incl. bidi overrides and line separators
-const ENTRY_KEYS = new Set(['file', 'url', 'capturedAt', 'role', 'expected']);
+const ENTRY_KEYS = new Set(['file', 'url', 'capturedAt', 'role', 'expected', 'fetcher']);
 const STRING_EXPECTED_KEYS = ['name', 'brand', 'gtin', 'mpn', 'sku', 'priceCurrency', 'availability'];
 const EXPECTED_KEYS = new Set([...STRING_EXPECTED_KEYS, 'price', 'variants']);
 const STATUSES: ReadonlySet<unknown> = new Set<CheckStatus>(['pass', 'warn', 'fail', 'skip', 'info']);
@@ -101,6 +101,7 @@ function checkEntry(value: unknown, i: number): ManifestEntry {
     return fail(`${where}: ${(e as Error).message.split('\n')[0]}`);
   }
   if (value.expected !== undefined) checkExpected(value.expected, where);
+  if ('fetcher' in value && value.fetcher !== 'plain' && value.fetcher !== 'firecrawl') fail(`${where}.fetcher must be "plain" or "firecrawl"`);
   return value as unknown as ManifestEntry;
 }
 
@@ -205,6 +206,7 @@ export function runAudit(opts: { dir: string; manifest?: string; baseline?: stri
     }
     pages.push({
       file: e.file, url: e.url, role: e.role,
+      ...(e.fetcher === undefined ? {} : { fetcher: e.fetcher }),
       visibleTokens: estTokens(visibleText(input.body)),
       checks: auditPage(input, e.expected),
     });
