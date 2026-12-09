@@ -109,3 +109,27 @@ test('empty and NUL bodies are returned as they are', async () => {
   assert.equal(await get(HTML, ''), '');
   assert.equal(await get(HTML, Buffer.alloc(64)), '\0'.repeat(64));
 });
+
+test('every UTF-16 meta label is ignored, in any case', async () => {
+  for (const label of ['unicode', 'UNICODE', 'ucs-2', 'csunicode', 'iso-10646-ucs-2', 'unicodefffe', 'utf-16', 'UTF-16BE']) {
+    const body = `<meta charset=${label}><p>hello</p>`;
+    assert.equal(await get(HTML, Buffer.from(body)), body, label);
+  }
+});
+
+test('prototype names are not content encodings', async () => {
+  for (const enc of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+    await rejectsWith(get(HTML, Buffer.from('x'), enc), 'unsupported content-encoding');
+  }
+});
+
+test('the meta prescan covers bytes 0 to 1023 exactly', async () => {
+  const tag = '<meta charset=windows-1252';
+  const withTagEndingAt = (end: number) => Buffer.from(`${' '.repeat(end - tag.length)}${tag}>\x80`, 'latin1');
+  assert.equal(await get(HTML, withTagEndingAt(1024)), `${' '.repeat(1024 - tag.length)}${tag}>\u20ac`);
+  assert.equal(await get(HTML, withTagEndingAt(1025)), `${' '.repeat(1025 - tag.length)}${tag}>\ufffd`);
+});
+
+test('a partial UTF-8 BOM is decoded with the header charset', async () => {
+  assert.equal(await get('text/html; charset=windows-1252', Buffer.from([0xef, 0xbb, 0x80])), '\u00ef\u00bb\u20ac');
+});

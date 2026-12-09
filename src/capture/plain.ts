@@ -56,6 +56,10 @@ async function pinAddress(u: URL, resolve: NonNullable<PlainDeps['resolve']>, al
   return { address: pick.address, family: isIP(pick.address) };
 }
 
+function isUtf16Label(label: string): boolean {
+  try { return new TextDecoder(label).encoding.startsWith('utf-16'); } catch { return false; }
+}
+
 function charsetOf(head: Buffer, contentType: string): string {
   if (head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf) return 'utf-8';
   if (head[0] === 0xff && head[1] === 0xfe) return 'utf-16le';
@@ -65,7 +69,7 @@ function charsetOf(head: Buffer, contentType: string): string {
   const prefix = head.subarray(0, META_PRESCAN_BYTES).toString('latin1');
   for (const tag of prefix.matchAll(/<meta\b[^>]*/gi)) {
     const label = /charset\s*=\s*["']?\s*([^\s"'>;/]+)/i.exec(tag[0])?.[1];
-    if (label && !/^utf-?16/i.test(label)) return label;
+    if (label && !isUtf16Label(label)) return label;
   }
   return 'utf-8';
 }
@@ -98,7 +102,14 @@ export async function fetchPlain(url: string, opts: PlainOptions = {}, deps: Pla
         method: 'GET', agent: false, headers: HEADERS,
         lookup: ((_h: string, o: { all?: boolean }, cb: (...a: unknown[]) => void) =>
           o?.all ? cb(null, [pinned]) : cb(null, pinned.address, pinned.family)) as never,
-      }, ok);
+      }, (res) => {
+        // Read synchronously: after an await the socket may already be gone on a malformed response.
+        try {
+          if (allow(res.socket.remoteAddress as string)) return ok(res);
+          res.destroy();
+          no(new CaptureError('address not allowed'));
+        } catch (e) { res.destroy(); no(failed(e)); }
+      });
       req = r;
       r.on('error', (e) => no(failed(e)));
       r.end();
@@ -113,7 +124,6 @@ export async function fetchPlain(url: string, opts: PlainOptions = {}, deps: Pla
       if (cur.protocol !== 'http:' && cur.protocol !== 'https:') throw new CaptureError('url must be an absolute http(s) URL');
       if (cur.username || cur.password) throw new CaptureError('url has credentials');
       const res = await hop(cur);
-      if (!allow(res.socket.remoteAddress as string)) { res.destroy(); throw new CaptureError('address not allowed'); }
       const status = res.statusCode ?? 0;
       if (REDIRECT_STATUSES.has(status)) {
         res.destroy();
@@ -136,7 +146,7 @@ export async function fetchPlain(url: string, opts: PlainOptions = {}, deps: Pla
     const media = contentType.split(';')[0]!.trim().toLowerCase();
     if (media !== 'text/html' && media !== 'application/xhtml+xml') throw new CaptureError('not an HTML page');
     const encoding = (res.headers['content-encoding'] ?? 'identity').trim().toLowerCase();
-    const decode = encoding === 'identity' ? undefined : DECODERS[encoding];
+    const decode = encoding === 'identity' || !Object.hasOwn(DECODERS, encoding) ? undefined : DECODERS[encoding];
     if (encoding !== 'identity' && !decode) throw new CaptureError('unsupported content-encoding');
     const chunks: Buffer[] = [];
     let size = 0;

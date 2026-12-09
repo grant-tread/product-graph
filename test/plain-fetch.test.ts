@@ -1,6 +1,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
 import type { AddressInfo, Socket } from 'node:net';
 import { gzipSync } from 'node:zlib';
 import { fetchPlain } from '../src/capture/plain.ts';
@@ -168,11 +170,11 @@ test('content type: case and parameters pass; json, text/htmlx and a missing hea
   }
 });
 
-test('an https URL aimed at the plain HTTP server fails as a fetch error', async () => {
+test('an https URL aimed at the plain HTTP server fails with EPROTO after one connection', async () => {
   const s = await serve(html('x'));
-  const err = await fetchPlain(`https://127.0.0.1:${s.port}/`, {}, loopbackOnly).catch((e: Error) => e);
-  assert.ok(err instanceof CaptureError);
-  assert.match(err.message, /^fetch failed/);
+  await rejects(fetchPlain(`https://127.0.0.1:${s.port}/`, {}, loopbackOnly), 'fetch failed: EPROTO');
+  assert.equal(s.conns, 1);
+  assert.equal(s.requests.length, 0);
 });
 
 test('a refused connection gives the error code', async () => {
@@ -267,4 +269,158 @@ test('hostile deadline: a resolver that settles after the deadline does not conn
   await rejects(fetchPlain(`http://shop.test:${s.port}/`, { timeoutMs: 150 }, { ...loopbackOnly, resolve: late }), 'timed out');
   await new Promise((r) => setTimeout(r, 400));
   assert.equal(s.conns, 0);
+});
+
+// ---- fix round 1 ----
+const rawServer = async (reply: string) => {
+  const st = { port: 0 };
+  const server = net.createServer((sock) => { sockets.add(sock); sock.on('error', () => {}); sock.on('data', () => sock.end(reply)); });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  servers.push(server as unknown as http.Server);
+  st.port = (server.address() as AddressInfo).port;
+  return st;
+};
+const sockets = new Set<Socket>();
+after(() => { for (const s of sockets) s.destroy(); });
+
+test('a malformed reply from an allowed server gives the S2 result, never address not allowed', async () => {
+  const head = 'HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 3\r\n\r\n';
+  const long = await rawServer(`${head}abcdefgh`);
+  const out = await fetchPlain(`http://127.0.0.1:${long.port}/`, {}, loopbackOnly);
+  assert.equal(out.body, 'abc');
+  const bad = await rawServer('HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\n\r\nZZ\r\nabc');
+  const err = await fetchPlain(`http://127.0.0.1:${bad.port}/`, {}, loopbackOnly).catch((e: Error) => e);
+  // Node reports either code depending on which side of the race closes first.
+  assert.match((err as Error).message, /^fetch failed: (ECONNRESET|HPE_INVALID_CHUNK_SIZE)$/);
+  const junk403 = await rawServer('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\nJUNKJUNK');
+  await rejects(fetchPlain(`http://127.0.0.1:${junk403.port}/`, {}, loopbackOnly), 'target page returned status 403');
+});
+
+test('the socket address is checked on the response: allow true once, then false', async () => {
+  const s = await serve(html('x'));
+  let calls = 0;
+  await rejects(fetchPlain(`http://127.0.0.1:${s.port}/`, {}, { allow: () => calls++ === 0 }), 'address not allowed');
+  assert.equal(calls, 2);
+});
+
+test('the global agents are never used (agent: false)', async () => {
+  const s = await serve(html('x'));
+  const orig = http.globalAgent;
+  let used = 0;
+  const spy = new http.Agent();
+  const add = spy.addRequest.bind(spy);
+  (spy as unknown as { addRequest: unknown }).addRequest = (...a: unknown[]) => { used++; return (add as (...x: unknown[]) => void)(...a); };
+  http.globalAgent = spy;
+  try { await fetchPlain(`http://127.0.0.1:${s.port}/`, {}, loopbackOnly); } finally { http.globalAgent = orig; }
+  assert.equal(used, 0);
+  const origS = https.globalAgent;
+  const spyS = new https.Agent();
+  const addS = spyS.addRequest.bind(spyS);
+  (spyS as unknown as { addRequest: unknown }).addRequest = (...a: unknown[]) => { used++; return (addS as (...x: unknown[]) => void)(...a); };
+  https.globalAgent = spyS;
+  try { await fetchPlain(`https://127.0.0.1:${s.port}/`, {}, loopbackOnly).catch(() => {}); } finally { https.globalAgent = origS; }
+  assert.equal(used, 0);
+});
+
+test('lookup answers the non-all form when family autoselection is off', async () => {
+  const s = await serve(html('x'));
+  const prev = net.getDefaultAutoSelectFamily();
+  net.setDefaultAutoSelectFamily(false);
+  try {
+    const out = await fetchPlain(`http://shop.test:${s.port}/`, {}, { ...loopbackOnly, resolve: async () => [{ address: '127.0.0.1', family: 4 }] });
+    assert.equal(out.body, 'x');
+  } finally { net.setDefaultAutoSelectFamily(prev); }
+});
+
+test('the deadline timer is cleared after a success, and the default is 30000 ms', async () => {
+  const s = await serve(html('x'));
+  const timeouts = () => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length;
+  const before = timeouts();
+  const delays: unknown[] = [];
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = ((fn: () => void, ms?: number, ...a: unknown[]) => { delays.push(ms); return real(fn, ms, ...a); }) as typeof setTimeout;
+  try { await fetchPlain(`http://127.0.0.1:${s.port}/`, {}, loopbackOnly); } finally { globalThis.setTimeout = real; }
+  assert.equal(timeouts(), before);
+  assert.ok(delays.includes(30000));
+});
+
+test('a 403, a JSON page and a zstd page whose bodies never end leave no open socket', async () => {
+  const drip = (status: number, headers: Record<string, string>): Handler => (_q, res) => {
+    res.writeHead(status, { 'Content-Type': 'text/html', ...headers });
+    const t = setInterval(() => res.write('Z'), 5);
+    res.on('close', () => clearInterval(t));
+  };
+  const cases: [Handler, string][] = [
+    [drip(403, {}), 'target page returned status 403'],
+    [drip(200, { 'Content-Type': 'application/json' }), 'not an HTML page'],
+    [drip(200, { 'Content-Encoding': 'zstd' }), 'unsupported content-encoding'],
+  ];
+  for (const [handler, message] of cases) {
+    const s = await serve(handler);
+    await rejects(fetchPlain(`http://127.0.0.1:${s.port}/`, {}, loopbackOnly), message);
+    await until(() => s.closed === 1);
+    assert.equal(s.closed, 1, message);
+  }
+});
+
+test('a 302 whose body never ends has its first socket closed when the fetch returns', async () => {
+  const s = await serve((req, res) => {
+    if (req.url !== '/') return html('b')(req, res);
+    res.writeHead(302, { Location: '/b' });
+    const t = setInterval(() => res.write('Z'), 5);
+    res.on('close', () => clearInterval(t));
+  });
+  assert.equal((await fetchPlain(`http://127.0.0.1:${s.port}/`, {}, loopbackOnly)).body, 'b');
+  await until(() => s.closed === 2);
+  assert.equal(s.closed, 2);
+});
+
+test('error codes show only when they match the pattern exactly', async () => {
+  const cases: [unknown, string][] = [
+    ['ECODE_1', 'fetch failed: ECODE_1'], ['A'.repeat(40), `fetch failed: ${'A'.repeat(40)}`],
+    ['A'.repeat(41), 'fetch failed'], ['abc', 'fetch failed'], ['A B', 'fetch failed'], ['xA', 'fetch failed'],
+    ['Ax', 'fetch failed'], ['', 'fetch failed'], [5, 'fetch failed'], [undefined, 'fetch failed'],
+  ];
+  for (const [code, message] of cases) {
+    const allow = () => { throw Object.assign(new Error('SECRET'), { code }); };
+    await rejects(fetchPlain('http://127.0.0.1:1/', {}, { allow }), message);
+  }
+});
+
+test('the first IPv4 answer is pinned whatever the order', async () => {
+  const s = await serve(html('x'));
+  const both = (a: string) => a === '127.0.0.1' || a === '::1';
+  for (const list of [
+    [{ address: '127.0.0.1', family: 4 }, { address: '::1', family: 6 }],
+    [{ address: '::1', family: 6 }, { address: '127.0.0.1', family: 4 }],
+  ]) {
+    assert.equal((await fetchPlain(`http://shop.test:${s.port}/`, {}, { allow: both, resolve: async () => list })).body, 'x');
+  }
+});
+
+test('resolver answers that are not IP literals or not a list are refused without connecting', async () => {
+  const s = await serve(html('x'));
+  await rejects(fetchPlain(`http://shop.test:${s.port}/`, {}, { allow: () => true, resolve: async () => [{ address: 'nope', family: 4 }] }), 'address not allowed');
+  await rejects(fetchPlain(`http://shop.test:${s.port}/`, {}, { allow: () => true, resolve: async () => ({}) as never }), 'dns lookup failed');
+  assert.equal(s.conns, 0);
+});
+
+test('the media type is trimmed before the parameter', async () => {
+  const s = await serve((_q, res) => { res.setHeader('Content-Type', 'text/html ; charset=utf-8'); res.end('ok'); });
+  assert.equal((await fetchPlain(`http://127.0.0.1:${s.port}/`, {}, loopbackOnly)).body, 'ok');
+});
+
+test('the pinned address is the one connected to, for IPv6 and with autoselection off', async (ctx) => {
+  const server = http.createServer(html('six'));
+  const listening = await new Promise<boolean>((r) => { server.once('error', () => r(false)); server.listen(0, '::1', () => r(true)); });
+  if (!listening) return ctx.skip('no IPv6 loopback');
+  servers.push(server);
+  const port = (server.address() as AddressInfo).port;
+  const deps = { allow: (a: string) => a === '::1', resolve: async () => [{ address: '::1', family: 6 }] };
+  assert.equal((await fetchPlain(`http://shop.test:${port}/`, {}, deps)).body, 'six');
+  const prev = net.getDefaultAutoSelectFamily();
+  net.setDefaultAutoSelectFamily(false);
+  try { assert.equal((await fetchPlain(`http://shop.test:${port}/`, {}, deps)).body, 'six'); }
+  finally { net.setDefaultAutoSelectFamily(prev); }
+  assert.equal((await fetchPlain(`http://[::1]:${port}/`, {}, deps)).body, 'six');
 });
