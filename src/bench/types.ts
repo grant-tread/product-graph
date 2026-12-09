@@ -4,7 +4,7 @@ export type CheckStatus = 'pass' | 'warn' | 'fail' | 'skip' | 'info';
 export type CheckId =
   | 'extract.found' | 'identity.key' | 'identity.gtin' | 'offer.price' | 'offer.availability'
   | 'sources.agree' | 'text.price' | 'truth.match' | 'variants.count' | 'tokens.ratio'
-  | 'tokens.answerAt' | 'site.identity' | 'site.pricePosition';
+  | 'tokens.answerAt' | 'jsonld.valid' | 'site.identity' | 'site.pricePosition';
 export interface CheckSpec { readonly id: CheckId; readonly weight: number; readonly scope: 'page' | 'site' }
 
 /** Table order is report order. */
@@ -20,6 +20,7 @@ export const CHECKS: readonly CheckSpec[] = [
   { id: 'variants.count', weight: 2, scope: 'page' },
   { id: 'tokens.ratio', weight: 1, scope: 'page' },
   { id: 'tokens.answerAt', weight: 1, scope: 'page' },
+  { id: 'jsonld.valid', weight: 1, scope: 'page' },
   { id: 'site.identity', weight: 3, scope: 'site' },
   { id: 'site.pricePosition', weight: 0, scope: 'site' },
 ];
@@ -58,7 +59,7 @@ export interface AuditPage {
   readonly role: 'own' | 'competitor';
   readonly fetcher?: 'plain' | 'firecrawl';  // from the manifest entry; absent when it has none
   readonly visibleTokens: number;            // estTokens(visibleText(body))
-  readonly checks: readonly CheckResult[];   // the 11 page checks, CHECKS order
+  readonly checks: readonly CheckResult[];   // the 12 page checks, CHECKS order
 }
 export interface Regression {
   readonly file: string;                     // page file, or 'site'

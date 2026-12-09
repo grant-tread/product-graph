@@ -15,7 +15,7 @@ export class AuditInputError extends Error {}
 
 export const MAX_MANIFEST_BYTES = 1024 * 1024;
 export const MAX_PAGE_BYTES = 10 * 1024 * 1024;
-const MAX_BASELINE_BYTES = 64 * 1024 * 1024; // 10,000 pages x 11 checks stays well under this
+const MAX_BASELINE_BYTES = 64 * 1024 * 1024; // 10,000 pages x 12 checks stays well under this
 const MAX_ENTRIES = 10_000;
 const CONTROL_CHARS = /[\x00-\x1f\x7f\p{Cf}\u2028\u2029\u0085]/u; // incl. bidi overrides and line separators
 const ENTRY_KEYS = new Set(['file', 'url', 'capturedAt', 'role', 'expected', 'fetcher']);

@@ -301,8 +301,8 @@ test('more bad baselines exit 2', () => {
     (b) => { delete b.pages[0].checks; },
     (b) => { b.pages = [null]; },
     (b) => { b.pages[0].checks = [null]; },
-    (b) => { b.pages[0].checks = Array(14).fill({ id: 'extract.found', status: 'pass' }); },
-    (b) => { b.site = Array(14).fill({ id: 'site.identity', status: 'pass' }); },
+    (b) => { b.pages[0].checks = Array(15).fill({ id: 'extract.found', status: 'pass' }); },
+    (b) => { b.site = Array(15).fill({ id: 'site.identity', status: 'pass' }); },
     (b) => { b.pages = Array(10_001).fill(b.pages[0]); },
   ];
   for (const mutate of cases) rejects(auditIn(dir, '--baseline', baselineFor(dir, mutate)), /baseline/);
