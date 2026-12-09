@@ -289,10 +289,11 @@ test('S1 constants equal the contract values; the CHECKS ids pin the CheckId uni
     { id: 'variants.count', weight: 2, scope: 'page' },
     { id: 'tokens.ratio', weight: 1, scope: 'page' },
     { id: 'tokens.answerAt', weight: 1, scope: 'page' },
+    { id: 'jsonld.valid', weight: 1, scope: 'page' },
     { id: 'site.identity', weight: 3, scope: 'site' },
     { id: 'site.pricePosition', weight: 0, scope: 'site' },
   ]);
-  assert.equal(CHECKS.reduce((sum, c) => sum + c.weight, 0), 28);
+  assert.equal(CHECKS.reduce((sum, c) => sum + c.weight, 0), 29);
   assert.deepEqual(STATUS_SCORE, { pass: 1, warn: 0.5, fail: 0 });
   assert.deepEqual(TOKEN_THRESHOLDS, { ratio: { pass: 10, warn: 40 }, answerAt: { pass: 2000, warn: 8000 } });
   assert.deepEqual(ARM_IDS, ['A', 'B', 'C', 'R', 'P', 'D']);
