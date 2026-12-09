@@ -126,3 +126,50 @@ test('many blocks with references stay linear', () => {
   assert.equal(r.length, 50);
   assert.ok(r.every((p) => p.offers.length === 1));
 });
+
+const inner = (n: number) => Array.from({ length: n }, (_, i) => ({ '@type': 'Offer', price: String(i + 1), priceCurrency: 'USD' }));
+const aggOf = (n: number, extra: object = {}) => ({ '@type': 'AggregateOffer', '@id': '#offers', lowPrice: '1', priceCurrency: 'USD', offers: inner(n), ...extra });
+
+test('seen is shared across AggregateOffer nesting', () => {
+  const p = product([{ '@id': '#o' }, { '@type': 'AggregateOffer', offers: [{ '@id': '#o' }] }]);
+  assert.deepEqual(prices(page(p, { '@type': 'Offer', '@id': '#o', price: '1', priceCurrency: 'USD' })), ['1 USD']);
+});
+
+test('referenced offers: cap boundary 100 vs 101', () => {
+  assert.equal(run(page(PRODUCT, aggOf(100)))[0]!.offers.length, 100);
+  const o = run(page(PRODUCT, aggOf(101)))[0]!.offers;
+  assert.equal(o.length, 100);
+  assert.equal(o[0]!.price, '1');
+  assert.equal(o[99]!.price, '100');
+});
+
+test('inline offers are not counted by the cap', () => {
+  const o = run(page(product([...inner(3), { '@id': '#offers' }]), aggOf(150)))[0]!.offers;
+  assert.equal(o.length, 103);
+});
+
+test('inline AggregateOffer is not capped', () => {
+  assert.equal(run(page(product({ '@type': 'AggregateOffer', offers: inner(150) })))[0]!.offers.length, 150);
+});
+
+test('two references share the budget', () => {
+  const b = { ...aggOf(80), '@id': '#b' };
+  assert.equal(run(page(product([{ '@id': '#offers' }, { '@id': '#b' }]), aggOf(80), b))[0]!.offers.length, 100);
+});
+
+test('hostile: fan-in of 50 products to one large AggregateOffer stays linear', () => {
+  const body = page(...Array.from({ length: 50 }, (_, i) => product(undefined, `P${i}`)), aggOf(20_000));
+  let r: ReturnType<typeof run> = [];
+  const ms = cpuMs(() => { r = run(body); });
+  assert.ok(ms < 1000, `cpu ${ms}`);
+  assert.equal(r.length, 50);
+  assert.ok(r.every((p) => p.offers.length === 100));
+});
+
+test('hostile: inline AggregateOffer with 130000 offers does not throw', () => {
+  const body = page(product({ '@type': 'AggregateOffer', offers: inner(130_000) }));
+  let n = -1;
+  const ms = cpuMs(() => { n = run(body)[0]!.offers.length; });
+  assert.ok(ms < 3000, `cpu ${ms}`);
+  assert.equal(n, 130_000);
+});

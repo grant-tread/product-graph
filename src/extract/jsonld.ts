@@ -83,12 +83,25 @@ interface OfferIds {
 
 const isRef = (o: Obj): boolean => Object.keys(o).every((k) => REF_KEYS.has(k));
 
-function offersOf(v: unknown, base: string, ids: OfferIds, seen: Set<Obj>, nested = false): readonly OfferRecord[] {
+const MAX_REF_OFFERS = 100; // per product: offers reached through any @id reference
+
+interface RefBudget { left: number }
+
+function offersOf(
+  v: unknown, base: string, ids: OfferIds, seen: Set<Obj>, budget: RefBudget, viaRef = false, nested = false,
+): readonly OfferRecord[] {
   const items = Array.isArray(v) ? v : [v];
   const out: OfferRecord[] = [];
+  // An offer reached through a reference spends the budget; inline offers never do.
+  const take = (r: OfferRecord | null, referenced: boolean): void => {
+    if (r === null) return;
+    if (referenced) budget.left--;
+    out.push(r);
+  };
   for (const entry of items) {
     if (!isObj(entry)) continue;
     let i: Obj = entry;
+    const referenced = viaRef || isRef(entry);
     if (isRef(entry)) {
       const id = own(entry, '@id');
       const target = typeof id === 'string' ? (ids.local.get(id) ?? ids.all.get(id)) : undefined;
@@ -96,15 +109,15 @@ function offersOf(v: unknown, base: string, ids: OfferIds, seen: Set<Obj>, neste
       seen.add(target);
       i = target;
     }
+    if (referenced && budget.left <= 0) continue;
     if (hasType(i, 'Offer')) {
-      const r = offerOf(i, base, false);
-      if (r !== null) out.push(r);
+      take(offerOf(i, base, false), referenced);
     } else if (!nested && hasType(i, 'AggregateOffer')) {
       const inner = own(i, 'offers');
-      if (isObj(inner) || Array.isArray(inner)) out.push(...offersOf(inner, base, ids, seen, true));
-      else {
-        const r = offerOf(i, base, true);
-        if (r !== null) out.push(r);
+      if (isObj(inner) || Array.isArray(inner)) {
+        for (const r of offersOf(inner, base, ids, seen, budget, referenced, true)) out.push(r);
+      } else {
+        take(offerOf(i, base, true), referenced);
       }
     }
   }
@@ -142,7 +155,7 @@ function productOf(p: Obj, input: CaptureInput, g: Shared | null, ids: OfferIds)
     brand: own_.brand ?? g?.brand ?? null,
     category: own_.category.length > 0 ? own_.category : (g?.category ?? []),
     images: own_.images.length > 0 ? own_.images : (g?.images ?? []),
-    offers: offersOf(own(p, 'offers'), input.url, ids, new Set()),
+    offers: offersOf(own(p, 'offers'), input.url, ids, new Set(), { left: MAX_REF_OFFERS }),
     source: { url: input.url, capturedAt: input.capturedAt, extractor: 'jsonld' },
   };
 }
