@@ -76,7 +76,7 @@ const usage = (args: string[], message: RegExp): void => assert.throws(() => run
 test('the usage text lists collect and review', () => {
   const r = cli('collect', validDir());
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /^ {2}collect <dir> --list <file>$/m);
+  assert.match(r.stderr, /^ {2}collect <dir> --list <file> \[--fetch plain\|firecrawl\]$/m);
   assert.match(r.stderr, /^ {2}review <dir> \[--review <file>\] \[--write\] \[--format text\|json\]$/m);
 });
 
@@ -121,4 +121,47 @@ test('an AuditInputError prints its own message', async () => {
   await assert.rejects(run(['collect', dir, '--list', join(dir, 'nope.txt')]) as Promise<unknown>, /^Error: collect: list not found or unreadable$/);
   writeFileSync(join(dir, 'review.json'), '{"version":2,"findings":[]}');
   usage(['review', dir], /^Error: review: review file version must be 1$/);
+});
+
+/** One URL-only line each: the 2 s delay between fetches cannot be set from the CLI. */
+test('--fetch: a bad value, a wrong command and the repeated form', () => {
+  const dir = tempDir('pg-cr-');
+  const list = join(dir, 'list.txt');
+  writeFileSync(list, 'http://127.0.0.1:1/\n');
+  assert.equal(errorLine(cli('collect', dir, '--list', list, '--fetch', 'bogus').stderr), 'error: collect: --fetch must be plain or firecrawl');
+  assert.equal(errorLine(cli('capture-url', 'http://127.0.0.1:1/', '--fetch', 'Plain').stderr), 'error: capture-url: --fetch must be plain or firecrawl');
+  assert.equal(errorLine(cli('audit', dir, '--fetch', 'plain').stderr), 'error: audit: --fetch is only for collect and capture-url');
+  assert.equal(errorLine(cli('review', dir, '--fetch', 'plain').stderr), 'error: review: --fetch is only for collect and capture-url');
+  assert.equal(errorLine(cli('merge', 'x.graph.json', '--fetch', 'plain').stderr), 'error: merge: --fetch is only for collect and capture-url');
+  assert.equal(cli('collect', dir, '--list', list, '--fetch', 'firecrawl', '--fetch=bogus').status, 2); // the last one wins
+});
+
+test('collect refuses a loopback URL with --fetch plain, --fetch=plain and by default, and writes nothing', () => {
+  for (const flag of [['--fetch', 'plain'], ['--fetch=plain'], []]) {
+    const dir = join(tempDir('pg-cr-'), 'corpus');
+    const list = join(tempDir('pg-cr-l-'), 'list.txt');
+    writeFileSync(list, 'http://127.0.0.1:1/\n');
+    const c = cli('collect', dir, '--list', list, ...flag);
+    assert.equal(c.status, 1, c.stderr);
+    assert.deepEqual(JSON.parse(c.stdout), { added: 0, kept: 0, skipped: [{ line: 1, reason: 'address not allowed' }] });
+    assert.equal(existsSync(join(dir, 'audit.json')), false);
+  }
+});
+
+test('capture-url --fetch plain refuses a loopback URL', () => {
+  const c = cli('capture-url', 'http://127.0.0.1:1/', '--fetch', 'plain', '--out', tempDir('pg-cr-'));
+  assert.equal(c.status, 1);
+  assert.match(errorLine(c.stderr), /address not allowed/);
+});
+
+test('collect --fetch firecrawl reads the FIRECRAWL env (a bad one stops the run); plain does not', () => {
+  const dir = join(tempDir('pg-cr-'), 'corpus');
+  const list = join(tempDir('pg-cr-l-'), 'list.txt');
+  writeFileSync(list, 'http://127.0.0.1:1/\n');
+  const env = { ...process.env, FIRECRAWL_API_URL: 'ftp://nope' };
+  const run1 = (...f: string[]) => spawnSync('node', [CLI, 'collect', dir, '--list', list, ...f], { encoding: 'utf8', timeout: 30000, env });
+  const fc = run1('--fetch', 'firecrawl');
+  assert.equal(fc.status, 2, fc.stderr);
+  assert.match(errorLine(fc.stderr), /^error: collect: .*FIRECRAWL_API_URL/);
+  assert.equal(run1('--fetch', 'plain').status, 1);
 });

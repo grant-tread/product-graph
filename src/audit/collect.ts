@@ -3,6 +3,7 @@ import type { Stats } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { captureLive, CaptureError, firecrawlConfigFromEnv } from '../capture/firecrawl.ts';
+import { fetchPlain } from '../capture/plain.ts';
 import type { Manifest, ManifestEntry } from '../bench/types.ts';
 import type { CaptureInput } from '../types.ts';
 import { ValidationError, validateCaptureInput } from '../validate.ts';
@@ -18,6 +19,7 @@ const CONTROL_CHARS = /[\x00-\x1f\x7f\p{Cf}\u2028\u2029\u0085]/u;
 const PROBE_CAPTURED_AT = '2000-01-01T00:00:00.000Z';
 
 type Fetch = (url: string) => Promise<CaptureInput>;
+type Fetcher = 'plain' | 'firecrawl';
 export interface CollectResult { added: number; kept: number; skipped: { line: number; reason: string }[] }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -110,8 +112,9 @@ function localPage(root: string, file: string): { real: string; body: string } |
   }
 }
 
-/** Built once, at the first URL-only line; a bad environment stops the run (the message names no secret). */
-function defaultFetcher(): Fetch {
+/** Built once, at the first URL-only line; a bad Firecrawl environment stops the run (the message names no secret). */
+function defaultFetcher(fetcher: Fetcher): Fetch {
+  if (fetcher === 'plain') return (u) => fetchPlain(u);
   let cfg;
   try {
     cfg = firecrawlConfigFromEnv();
@@ -121,7 +124,7 @@ function defaultFetcher(): Fetch {
   return (u) => captureLive(u, cfg);
 }
 
-export async function collect(opts: { dir: string; list: string; fetchPage?: Fetch; delayMs?: number }): Promise<CollectResult> {
+export async function collect(opts: { dir: string; list: string; fetchPage?: Fetch; fetcher?: Fetcher; delayMs?: number }): Promise<CollectResult> {
   mkdirSync(opts.dir, { recursive: true });
   const root = realpathSync(opts.dir);
   const lines = readBounded(opts.list, MAX_LIST_BYTES, 'list').split(/\r?\n/);
@@ -192,7 +195,7 @@ export async function collect(opts: { dir: string; list: string; fetchPage?: Fet
         if (add({ file: name, url, role: 'own' })) seenFiles.add(page.real);
         continue;
       }
-      fetchPage ??= defaultFetcher();
+      fetchPage ??= defaultFetcher(opts.fetcher ?? 'plain');
       if (fetched++ > 0 && delay > 0) await sleep(delay);
       let page: CaptureInput;
       try {
@@ -205,7 +208,7 @@ export async function collect(opts: { dir: string; list: string; fetchPage?: Fet
       if (page.contentType !== 'text/html') { skip('fetch returned a non-HTML page'); continue; }
       if (Buffer.byteLength(page.body) > MAX_PAGE_BYTES) { skip(`page is larger than ${MAX_PAGE_BYTES} bytes`); continue; }
       if (SHOPIFY.test(page.body)) { skip('looks like Shopify'); continue; }
-      const entry = { file: name, url, role: 'own', capturedAt: page.capturedAt } as const;
+      const entry = { file: name, url, role: 'own', capturedAt: page.capturedAt, fetcher: opts.fetcher ?? 'plain' } as const;
       if (size + entryBytes(entry) + (entries.length > 0 ? 2 : 0) > MAX_MANIFEST_BYTES) { skip('manifest full (1 MiB)'); continue; }
       writeNew(root, name, page.body);
       seenFiles.add(path);

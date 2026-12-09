@@ -2,6 +2,8 @@ import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { tempDir } from './temp-dir.ts';
 import { collect } from '../src/audit/collect.ts';
@@ -38,8 +40,8 @@ test('fetches URL-only lines into hashed files and writes an audit.json runAudit
   assert.deepEqual(r, { added: 2, kept: 0, skipped: [] });
   assert.deepEqual(s.fetched, [U1, U2]);
   assert.deepEqual(manifest(s.dir), { pages: [
-    { file: name(U1), url: U1, role: 'own', capturedAt: CAPTURED_AT },
-    { file: name(U2), url: U2, role: 'own', capturedAt: CAPTURED_AT },
+    { file: name(U1), url: U1, role: 'own', capturedAt: CAPTURED_AT, fetcher: 'plain' },
+    { file: name(U2), url: U2, role: 'own', capturedAt: CAPTURED_AT, fetcher: 'plain' },
   ] });
   assert.equal(readFileSync(join(s.dir, name(U1)), 'utf8'), PRODUCT);
   const { report, exitCode } = runAudit({ dir: s.dir });
@@ -277,7 +279,7 @@ test('bad FIRECRAWL env: AuditInputError once, earlier FILE lines still written'
   const old = process.env.FIRECRAWL_API_URL;
   process.env.FIRECRAWL_API_URL = 'ftp://nope';
   try {
-    await assert.rejects(collect({ dir: s.dir, list: s.listPath, delayMs: 0 }), (e: Error) => e instanceof AuditInputError && /FIRECRAWL_API_URL/.test(e.message));
+    await assert.rejects(collect({ dir: s.dir, list: s.listPath, fetcher: 'firecrawl', delayMs: 0 }), (e: Error) => e instanceof AuditInputError && /FIRECRAWL_API_URL/.test(e.message));
   } finally {
     if (old === undefined) delete process.env.FIRECRAWL_API_URL; else process.env.FIRECRAWL_API_URL = old;
   }
@@ -443,4 +445,51 @@ test('an audit.json that is a dangling symlink inside the folder is rejected wit
   symlinkSync(join(s.dir, 'nowhere.json'), join(s.dir, 'audit.json'));
   await assert.rejects(run(s), { message: 'manifest not found or unreadable' });
   assert.deepEqual(s.fetched, []);
+});
+
+test('the default fetcher is plain and refuses loopback addresses: two skips, no connection, no file', async () => {
+  const connections: number[] = [];
+  const server = createServer((_req, res) => res.end(PRODUCT));
+  server.on('connection', () => connections.push(1));
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address() as AddressInfo;
+  const old = process.env.FIRECRAWL_API_URL;
+  process.env.FIRECRAWL_API_URL = 'ftp://nope'; // plain must not read it
+  try {
+    const s = setup(`http://127.0.0.1:${port}/\nhttp://[::1]:${port}/\n`);
+    const r = await collect({ dir: s.dir, list: s.listPath, delayMs: 0 });
+    assert.deepEqual(r, { added: 0, kept: 0, skipped: [{ line: 1, reason: 'address not allowed' }, { line: 2, reason: 'address not allowed' }] });
+    assert.deepEqual(connections, []);
+    assert.deepEqual(readdirSync(s.dir), []);
+  } finally {
+    if (old === undefined) delete process.env.FIRECRAWL_API_URL; else process.env.FIRECRAWL_API_URL = old;
+    server.close();
+  }
+});
+
+test('fetcher is recorded as given; FILE lines and reused p-files get none; kept entries keep theirs', async () => {
+  const U3 = 'https://c.example.com/3';
+  const U4 = 'https://d.example.com/4';
+  const s = setup(`${U1}\tsaved.html\n${U2}\n${U3}`);
+  mkdirSync(s.dir, { recursive: true });
+  writeFileSync(join(s.dir, 'saved.html'), PRODUCT);
+  writeFileSync(join(s.dir, name(U2)), PRODUCT); // reused, not fetched
+  const first = await collect({ dir: s.dir, list: s.listPath, fetchPage: s.fetchPage, fetcher: 'firecrawl', delayMs: 0 });
+  assert.equal(first.added, 3);
+  assert.deepEqual(s.fetched, [U3]);
+  assert.deepEqual(manifest(s.dir).pages, [
+    { file: 'saved.html', url: U1, role: 'own' },
+    { file: name(U2), url: U2, role: 'own' },
+    { file: name(U3), url: U3, role: 'own', capturedAt: CAPTURED_AT, fetcher: 'firecrawl' },
+  ]);
+  writeFileSync(s.listPath, `${U3}\n${U4}\n`);
+  const second = await collect({ dir: s.dir, list: s.listPath, fetchPage: s.fetchPage, fetcher: 'plain', delayMs: 0 });
+  assert.equal(second.added, 1);
+  assert.deepEqual(manifest(s.dir).pages.slice(2), [
+    { file: name(U3), url: U3, role: 'own', capturedAt: CAPTURED_AT, fetcher: 'firecrawl' },
+    { file: name(U4), url: U4, role: 'own', capturedAt: CAPTURED_AT, fetcher: 'plain' },
+  ]);
+  const before = readFileSync(join(s.dir, 'audit.json'));
+  await collect({ dir: s.dir, list: s.listPath, fetchPage: s.fetchPage, delayMs: 0 });
+  assert.deepEqual(readFileSync(join(s.dir, 'audit.json')), before);
 });
