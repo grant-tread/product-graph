@@ -461,7 +461,7 @@ const headBlock = (bytes: number) => {
   return pre + 'SECRET'.repeat(Math.ceil(bytes / 6)).slice(0, bytes - pre.length - 4) + '\r\n\r\n';
 };
 const KIB64 = 64 * 1024;
-const countingRaw = async (replies: (n: number) => string) => {
+const countingRaw = async (replies: (n: number) => string | Buffer) => {
   const st = { port: 0, conns: 0 };
   const server = net.createServer((sock) => {
     const n = st.conns++; sockets.add(sock); sock.on('error', () => {});
@@ -502,6 +502,31 @@ test('a Location of 16,383 characters is followed, 16,384 is a bad redirect', as
   const cap = await countingRaw(() => redirect(16384));
   await rejects(fetchPlain(`http://127.0.0.1:${cap.port}/`, {}, loopbackOnly), 'bad redirect');
   assert.equal(cap.conns, 1);
+});
+
+test('a block of exactly 65,536 header bytes passes', async () => {
+  const reply = headBlock(KIB64);
+  assert.equal(reply.length, KIB64);
+  const s = await rawServer(reply + 'x');
+  assert.equal((await fetchPlain(`http://127.0.0.1:${s.port}/`, {}, loopbackOnly)).body, 'x');
+});
+
+test('the Location cap counts characters, not UTF-8 bytes', async () => {
+  const loc = '/' + '\xe9'.repeat(8000) + 'a'.repeat(8383);
+  assert.equal(loc.length, 16384);
+  const s = await countingRaw((n) => n === 0
+    ? Buffer.from(`HTTP/1.1 302 Found\r\nLocation: ${loc}\r\nContent-Length: 0\r\n\r\n`, 'latin1')
+    : headBlock(100) + 'x');
+  assert.equal((await fetchPlain(`http://127.0.0.1:${s.port}/`, {}, loopbackOnly)).body, 'x');
+  assert.equal(s.conns, 2);
+});
+
+test('the Location cap holds on a later hop', async () => {
+  const s = await countingRaw((n) => n === 0
+    ? 'HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\n\r\n'
+    : `HTTP/1.1 302 Found\r\nLocation: /${'a'.repeat(16384)}\r\nContent-Length: 0\r\n\r\n`);
+  await rejects(fetchPlain(`http://127.0.0.1:${s.port}/`, {}, loopbackOnly), 'bad redirect');
+  assert.equal(s.conns, 2);
 });
 
 test('the strict HTTP parser stays on', () => {
