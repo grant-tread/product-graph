@@ -76,20 +76,48 @@ function offerOf(o: Obj, base: string, aggregate: boolean): OfferRecord | null {
   };
 }
 
-function offersOf(v: unknown, base: string, nested = false): readonly OfferRecord[] {
+interface OfferIds {
+  readonly local: ReadonlyMap<string, Obj>; // the product's own block
+  readonly all: ReadonlyMap<string, Obj>; // whole page, first block wins
+}
+
+const isRef = (o: Obj): boolean => Object.keys(o).every((k) => REF_KEYS.has(k));
+
+const MAX_REF_OFFERS = 100; // per product: offers reached through any @id reference
+
+interface RefBudget { left: number }
+
+function offersOf(
+  v: unknown, base: string, ids: OfferIds, seen: Set<Obj>, budget: RefBudget, viaRef = false, nested = false,
+): readonly OfferRecord[] {
   const items = Array.isArray(v) ? v : [v];
   const out: OfferRecord[] = [];
-  for (const i of items) {
-    if (!isObj(i)) continue;
+  // An offer reached through a reference spends the budget; inline offers never do.
+  const take = (r: OfferRecord | null, referenced: boolean): void => {
+    if (r === null) return;
+    if (referenced) budget.left--;
+    out.push(r);
+  };
+  for (const entry of items) {
+    if (!isObj(entry)) continue;
+    let i: Obj = entry;
+    const referenced = viaRef || isRef(entry);
+    if (isRef(entry)) {
+      const id = own(entry, '@id');
+      const target = typeof id === 'string' ? (ids.local.get(id) ?? ids.all.get(id)) : undefined;
+      if (target === undefined || seen.has(target)) continue;
+      seen.add(target);
+      i = target;
+    }
+    if (referenced && budget.left <= 0) continue;
     if (hasType(i, 'Offer')) {
-      const r = offerOf(i, base, false);
-      if (r !== null) out.push(r);
+      take(offerOf(i, base, false), referenced);
     } else if (!nested && hasType(i, 'AggregateOffer')) {
       const inner = own(i, 'offers');
-      if (isObj(inner) || Array.isArray(inner)) out.push(...offersOf(inner, base, true));
-      else {
-        const r = offerOf(i, base, true);
-        if (r !== null) out.push(r);
+      if (isObj(inner) || Array.isArray(inner)) {
+        for (const r of offersOf(inner, base, ids, seen, budget, referenced, true)) out.push(r);
+      } else {
+        take(offerOf(i, base, true), referenced);
       }
     }
   }
@@ -114,7 +142,7 @@ function sharedOf(p: Obj, base: string): Shared {
   };
 }
 
-function productOf(p: Obj, input: CaptureInput, g: Shared | null): ProductRecord | null {
+function productOf(p: Obj, input: CaptureInput, g: Shared | null, ids: OfferIds): ProductRecord | null {
   const own_ = sharedOf(p, input.url);
   const name = own_.name ?? g?.name ?? null;
   if (name === null) return null;
@@ -127,7 +155,7 @@ function productOf(p: Obj, input: CaptureInput, g: Shared | null): ProductRecord
     brand: own_.brand ?? g?.brand ?? null,
     category: own_.category.length > 0 ? own_.category : (g?.category ?? []),
     images: own_.images.length > 0 ? own_.images : (g?.images ?? []),
-    offers: offersOf(own(p, 'offers'), input.url),
+    offers: offersOf(own(p, 'offers'), input.url, ids, new Set(), { left: MAX_REF_OFFERS }),
     source: { url: input.url, capturedAt: input.capturedAt, extractor: 'jsonld' },
   };
 }
@@ -150,8 +178,7 @@ function findNodes(root: unknown): Found {
     } else if (isObj(node)) {
       const id = own(node, '@id');
       // An object with only @id, @type and @context keys is a reference, not a node.
-      const isRef = Object.keys(node).every((k) => REF_KEYS.has(k));
-      if (!isRef) {
+      if (!isRef(node)) {
         if (typeof id === 'string' && !ids.has(id)) ids.set(id, node);
         if (hasType(node, 'Product') || hasType(node, 'ProductGroup')) nodes.push(node);
       }
@@ -178,8 +205,9 @@ function variantsOf(group: Obj, ids: ReadonlyMap<string, Obj>): readonly Obj[] {
   return items.map((i) => resolve(i, ids)).filter((o): o is Obj => o !== null && isPlainProduct(o));
 }
 
-function productsIn(doc: unknown, input: CaptureInput, limit: number): readonly ProductRecord[] {
-  const { nodes, ids } = findNodes(doc);
+function productsIn(found: Found, all: ReadonlyMap<string, Obj>, input: CaptureInput, limit: number): readonly ProductRecord[] {
+  const { nodes, ids } = found;
+  const offerIds: OfferIds = { local: ids, all };
   const groupOf = new Map<Obj, Obj>(); // variant -> first group that lists it
   const hasVariants = new Set<Obj>(); // groups with at least one usable variant, by either direction
   const variantsByGroup = new Map<Obj, readonly Obj[]>();
@@ -209,7 +237,7 @@ function productsIn(doc: unknown, input: CaptureInput, limit: number): readonly 
   const emit = (p: Obj, group: Obj | null): void => {
     if (done.has(p) || out.length >= limit) return;
     done.add(p);
-    const r = productOf(p, input, group === null ? null : sharedOfGroup(group));
+    const r = productOf(p, input, group === null ? null : sharedOfGroup(group), offerIds);
     if (r !== null) out.push(r);
   };
   for (const n of nodes) {
@@ -264,9 +292,12 @@ export const jsonLdExtractor: Extractor = {
   name: 'jsonld',
   extract(input) {
     const out: ProductRecord[] = [];
-    for (const doc of documents(input)) {
+    const found = documents(input).map(findNodes);
+    const all = new Map<string, Obj>();
+    for (const f of found) for (const [id, n] of f.ids) if (!all.has(id)) all.set(id, n);
+    for (const f of found) {
       if (out.length >= MAX_PRODUCTS) break;
-      out.push(...productsIn(doc, input, MAX_PRODUCTS - out.length));
+      out.push(...productsIn(f, all, input, MAX_PRODUCTS - out.length));
     }
     return out.map(validateProductRecord);
   },
