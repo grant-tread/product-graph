@@ -252,7 +252,7 @@ function offerOf(o: Item, base: string, aggregate: boolean): OfferRecord | null 
   let price = (aggregate ? priceOf(firstText(o, 'lowPrice')) : null) ?? priceOf(firstText(o, 'price'));
   let cur = currencyOf(firstText(o, 'priceCurrency'));
   if (price === null) {
-    const spec = valuesOf(o, 'priceSpecification').slice(0, MAX_PRICE_SPECS).find(
+    const spec = [...new Set(valuesOf(o, 'priceSpecification'))].slice(0, MAX_PRICE_SPECS).find(
       (s): s is Item => typeof s !== 'string' && valuesOf(s, 'priceType').length === 0 && priceOf(firstText(s, 'price')) !== null,
     );
     if (spec !== undefined) {

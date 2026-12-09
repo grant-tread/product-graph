@@ -46,7 +46,8 @@ test('every accepted itemtype form works for Product and Offer, any case', () =>
 
 test('rejected itemtype forms are not products', () => {
   for (const t of ['https://notschema.org/Product', 'https://evil.example/schema.org/Product', 'http:schema.org/Product',
-    'ftp://schema.org/Product', 'http://schema.org/Product/', 'http://schema.org/Product/x', 'schema.org/Products', 'Product', 'xschema.org/Product']) {
+    'ftp://schema.org/Product', 'http://schema.org/Product/', 'http://schema.org/Product/x', 'schema.org/Products', 'Product', 'xschema.org/Product',
+    'Pschema.org/roduct', 'Producthttps://schema.org/', 'https://schemaxorg/Product', 'https://www-schema.org/Product']) {
     assert.deepEqual(run(prod(t, '')), [], t);
   }
 });
@@ -129,4 +130,22 @@ test('hostile: 2000 offers with 20 price specifications each', () => {
   assert.equal(r.length, 1);
   assert.deepEqual(r[0]!.offers, []);
   assert.ok(ms < 2000, `cpu ${ms} ms`);
+});
+
+test('spec price is normalised by priceOf', () => {
+  assert.deepEqual(prices(prod('schema.org/Product', offer(spec(meta('price', '1,795.00') + meta('priceCurrency', 'USD'))))), ['1795.00 USD']);
+});
+
+test('hostile: repeated priceSpecification names on one big spec stay fast', () => {
+  const rep = (n: string): string => Array(10).fill(n).join(' ');
+  const junk = '<meta itemprop="a b c d e f g h i j" content="">'.repeat(200);
+  const bigSpec = `<div itemprop="${rep('priceSpecification')}" itemscope>${junk}</div>`;
+  const inner = `<div itemprop="${rep('offers')}" itemscope itemtype="schema.org/Offer">${bigSpec}</div>`;
+  const agg = `<div itemprop="${rep('offers')}" itemscope itemtype="schema.org/AggregateOffer">${inner}</div>`;
+  const body = prod('schema.org/Product', agg.repeat(200));
+  let r: ReturnType<typeof run> = [];
+  const ms = cpuMs(() => { r = run(body); });
+  assert.equal(r.length, 1);
+  assert.deepEqual(r[0]!.offers, []);
+  assert.ok(ms < 1500, `cpu ${ms} ms`);
 });
