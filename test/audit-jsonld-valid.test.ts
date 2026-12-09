@@ -105,3 +105,21 @@ test('hostile: 2000 blocks, half broken, and one array nested 2,000,000 deep', (
   const html = mixed(2000, 2_000_000);
   assert.ok(cpuMs(() => jsonLdBlockCounts(html)) < 2000);
 });
+
+test('an empty block does not hide a later broken one', () => {
+  assert.deepEqual(jsonLdBlockCounts(script('') + script('{x')), { blocks: 1, invalid: 1 });
+});
+
+test('a leading BOM or no-break space makes a block invalid, as in the extractor', () => {
+  // parseJson in the extractor calls JSON.parse(text) without trimming, so it rejects these bodies too.
+  for (const lead of ['﻿', ' ']) assert.deepEqual(jsonLdBlockCounts(script(`${lead}{"a":1}`)), { blocks: 1, invalid: 1 });
+});
+
+test('one broken block over 100,000 chars is still counted', () => {
+  assert.deepEqual(jsonLdBlockCounts(script(`{"a":"${'x'.repeat(150_000)}`)), { blocks: 1, invalid: 1 });
+});
+
+test('the check sees the whole page, not only its first 1000 chars', () => {
+  const r = check(`<p>${'x'.repeat(2000)}</p>` + script('{broken'));
+  assert.deepEqual([r.status, r.value], ['fail', { blocks: 1, invalid: 1 }]);
+});
