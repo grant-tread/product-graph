@@ -71,3 +71,23 @@ test('a redirect from https to https is followed', async () => {
   const port = await listen(server);
   assert.equal((await fetchPlain(`https://shop.test:${port}/`, {}, pinned)).body, 'second');
 });
+
+test('the 64 KiB header limit holds over https', async () => {
+  const head = (bytes: number) => {
+    const pre = 'HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 1\r\nX-Pad: ';
+    return pre + 'SECRET'.repeat(Math.ceil(bytes / 6)).slice(0, bytes - pre.length - 4) + '\r\n\r\n' + 'x';
+  };
+  const serveRaw = async (reply: string) => {
+    const server = tls.createServer({ key: fixture('trusted.key'), cert: fixture('trusted.crt') }, (sock) => {
+      sockets.add(sock); sock.on('error', () => {}); sock.on('data', () => sock.end(reply));
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    closers.push(() => server.close());
+    return (server.address() as AddressInfo).port;
+  };
+  const ok = await serveRaw(head(20000));
+  assert.equal((await fetchPlain(`https://shop.test:${ok}/`, {}, pinned)).body, 'x');
+  const over = await serveRaw(head(64 * 1024 + 1024));
+  await assert.rejects(fetchPlain(`https://shop.test:${over}/`, {}, pinned),
+    (e) => e instanceof CaptureError && e.message === 'fetch failed: HPE_HEADER_OVERFLOW');
+});

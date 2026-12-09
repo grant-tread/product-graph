@@ -4,6 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import type { AddressInfo, Socket } from 'node:net';
+import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { fetchPlain } from '../src/capture/plain.ts';
 import { CaptureError } from '../src/capture/firecrawl.ts';
@@ -138,7 +139,7 @@ test('a redirect to a refused target stops on the second hop', async () => {
   }
 });
 
-test('missing, unusable or overlong Location is a bad redirect or a header error without leaking it', async () => {
+test('missing, unusable or overlong Location is a bad redirect without leaking it', async () => {
   const s = await serve((req, res) => {
     res.statusCode = 302;
     if (req.url === '/http') res.setHeader('Location', 'http://[SECRET');
@@ -149,7 +150,7 @@ test('missing, unusable or overlong Location is a bad redirect or a header error
   await rejects(fetchPlain(`http://127.0.0.1:${s.port}/http`, {}, loopbackOnly), 'bad redirect');
   const long = await fetchPlain(`http://127.0.0.1:${s.port}/long`, {}, loopbackOnly).catch((e: Error) => e);
   assert.ok(long instanceof CaptureError);
-  assert.doesNotMatch(long.message, /SECRET/);
+  assert.equal(long.message, 'bad redirect');
 });
 
 test('status codes other than 200 give the exact message', async () => {
@@ -452,4 +453,82 @@ test('the pinned address is the one connected to, for IPv6 and with autoselectio
   try { assert.equal((await fetchPlain(`http://shop.test:${port}/`, {}, deps)).body, 'six'); }
   finally { net.setDefaultAutoSelectFamily(prev); }
   assert.equal((await fetchPlain(`http://[::1]:${port}/`, {}, deps)).body, 'six');
+});
+
+// ---- T66: 64 KiB of response headers ----
+const headBlock = (bytes: number) => {
+  const pre = 'HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 1\r\nX-Pad: ';
+  return pre + 'SECRET'.repeat(Math.ceil(bytes / 6)).slice(0, bytes - pre.length - 4) + '\r\n\r\n';
+};
+const KIB64 = 64 * 1024;
+const countingRaw = async (replies: (n: number) => string | Buffer) => {
+  const st = { port: 0, conns: 0 };
+  const server = net.createServer((sock) => {
+    const n = st.conns++; sockets.add(sock); sock.on('error', () => {});
+    sock.on('data', () => sock.end(replies(n)));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  servers.push(server as unknown as http.Server);
+  st.port = (server.address() as AddressInfo).port;
+  return st;
+};
+
+test('response headers of 20,000 bytes and just under 64 KiB pass', async () => {
+  for (const size of [20000, KIB64 - 1024]) {
+    const reply = headBlock(size);
+    assert.equal(reply.length, size);
+    const s = await rawServer(reply + 'x');
+    assert.equal((await fetchPlain(`http://127.0.0.1:${s.port}/`, {}, loopbackOnly)).body, 'x');
+  }
+});
+
+test('response headers just over 64 KiB fail with the bare code, also on a later hop', async () => {
+  const over = headBlock(KIB64 + 1024) + 'x';
+  const s = await rawServer(over);
+  const err = await fetchPlain(`http://127.0.0.1:${s.port}/`, {}, loopbackOnly).catch((e: Error) => e);
+  assert.ok(err instanceof CaptureError);
+  assert.equal(err.message, 'fetch failed: HPE_HEADER_OVERFLOW');
+  const hops = await countingRaw((n) => n === 0 ? 'HTTP/1.1 302 Found\r\nLocation: /big\r\nContent-Length: 0\r\n\r\n' : over);
+  const err2 = await fetchPlain(`http://127.0.0.1:${hops.port}/`, {}, loopbackOnly).catch((e: Error) => e);
+  assert.equal((err2 as Error).message, 'fetch failed: HPE_HEADER_OVERFLOW');
+  assert.equal(hops.conns, 2);
+});
+
+test('a Location of 16,383 characters is followed, 16,384 is a bad redirect', async () => {
+  const redirect = (len: number) => `HTTP/1.1 302 Found\r\nLocation: /${'a'.repeat(len)}\r\nContent-Length: 0\r\n\r\n`;
+  const ok = await countingRaw((n) => n === 0 ? redirect(16383) : headBlock(100) + 'x');
+  assert.equal((await fetchPlain(`http://127.0.0.1:${ok.port}/`, {}, loopbackOnly)).body, 'x');
+  assert.equal(ok.conns, 2);
+  const cap = await countingRaw(() => redirect(16384));
+  await rejects(fetchPlain(`http://127.0.0.1:${cap.port}/`, {}, loopbackOnly), 'bad redirect');
+  assert.equal(cap.conns, 1);
+});
+
+test('a block of exactly 65,536 header bytes passes', async () => {
+  const reply = headBlock(KIB64);
+  assert.equal(reply.length, KIB64);
+  const s = await rawServer(reply + 'x');
+  assert.equal((await fetchPlain(`http://127.0.0.1:${s.port}/`, {}, loopbackOnly)).body, 'x');
+});
+
+test('the Location cap counts characters, not UTF-8 bytes', async () => {
+  const loc = '/' + '\xe9'.repeat(8000) + 'a'.repeat(8383);
+  assert.equal(loc.length, 16384);
+  const s = await countingRaw((n) => n === 0
+    ? Buffer.from(`HTTP/1.1 302 Found\r\nLocation: ${loc}\r\nContent-Length: 0\r\n\r\n`, 'latin1')
+    : headBlock(100) + 'x');
+  assert.equal((await fetchPlain(`http://127.0.0.1:${s.port}/`, {}, loopbackOnly)).body, 'x');
+  assert.equal(s.conns, 2);
+});
+
+test('the Location cap holds on a later hop', async () => {
+  const s = await countingRaw((n) => n === 0
+    ? 'HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\n\r\n'
+    : `HTTP/1.1 302 Found\r\nLocation: /${'a'.repeat(16384)}\r\nContent-Length: 0\r\n\r\n`);
+  await rejects(fetchPlain(`http://127.0.0.1:${s.port}/`, {}, loopbackOnly), 'bad redirect');
+  assert.equal(s.conns, 2);
+});
+
+test('the strict HTTP parser stays on', () => {
+  assert.doesNotMatch(readFileSync(new URL('../src/capture/plain.ts', import.meta.url), 'utf8'), /insecureHTTPParser/);
 });

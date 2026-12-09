@@ -321,7 +321,7 @@ build the corpus and print the tally. Keep everything in the gitignored `corpus/
    writes `corpus/audit.json` with every page as role `own`. A URL-only line is fetched and saved as
    `p-<12 hex of sha256(url)>.html`; the entry records `fetcher`. The default is `--fetch plain`: a plain HTTP
    GET with `User-Agent: product-graph-audit/1`, a 30 s limit per page (DNS, connect and body together) and a
-   10 MiB limit on the page, compressed or decoded. It follows at most 5 redirects, and it runs no JavaScript
+   10 MiB limit on the page, compressed or decoded. It follows at most 5 redirects, accepts about 64 KiB of header names and values, in the header block and in chunked trailers (past it the fetch fails, with `fetch failed: HPE_HEADER_OVERFLOW` for headers) and refuses a `Location` over 16 KiB, and it runs no JavaScript
    and keeps no cookies, so a page that builds its product data in the browser is saved without a product. It
    uses no proxy and does not read robots.txt. `--fetch firecrawl` goes through your Firecrawl server instead
    (same `FIRECRAWL_*` variables as `capture-url`); the address check below applies only to plain fetching, because with `--fetch firecrawl` the Firecrawl server fetches the page and our check does not run. `collect` waits 2 s between fetches and resumes without
