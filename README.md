@@ -80,7 +80,7 @@ database read-only, so nothing a client sends can change it, and it never create
 | `get_product` | `productId` | schema.org Product with the latest offer per seller; error if unknown |
 | `search_products` | `query`, `limit?` (1-100, default 20) | `{products, truncated}`: `products` is an array of schema.org Products; `truncated: true` means the search stopped at its budget of 20 000 reader calls per request (the product being built is dropped), so narrow the query or lower `limit` |
 | `price_history` | `productId` | oldest-first array of price observations; error if unknown |
-| `compare_offers` | `productId` | latest offer per shop, cheapest first inside each currency (currencies are never converted); `capturedAt` shows how old each price is; error if unknown |
+| `compare_offers` | `productId` | latest offer per shop, cheapest first inside each currency (currencies are never converted); `capturedAt` shows how old each price is; an offer taken from another extractor carries `borrowedFrom: <extractor name>`; error if unknown |
 
 ```sh
 claude mcp add product-graph -- node /abs/path/src/cli.ts mcp --db /abs/path/data/products.db

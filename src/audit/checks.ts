@@ -101,7 +101,7 @@ export function auditPage(input: CaptureInput, expected: Expected | undefined): 
       return res('identity.gtin', ok ? 'pass' : 'fail', r.gtin, ok ? 'gtin check digit is valid' : 'gtin check digit is wrong');
     },
     'offer.price': () => r
-      ? res('offer.price', r.offers.length >= 1 ? 'pass' : 'fail', r.offers.length, `${r.offers.length} offer${r.offers.length === 1 ? '' : 's'} with a price`)
+      ? res('offer.price', r.offers.length >= 1 ? 'pass' : 'fail', r.offers.length, `${r.offers.length} offer${r.offers.length === 1 ? '' : 's'} with a price${r.offers[0]?.borrowedFrom ? `, taken from ${r.offers[0].borrowedFrom}` : ''}`)
       : skip('offer.price', 'no product found'),
     'offer.availability': () => {
       if (!r || !o) return skip('offer.availability', 'no offer found');

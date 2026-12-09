@@ -276,3 +276,9 @@ test('offer.availability counts offers with availability', () => {
   assert.deepEqual(pick(run(ok({ offers: [a, a] }), 'offer.availability')), ['pass', 2]);
   assert.deepEqual(pick(run(ok({ offers: [none, a, a] }), 'offer.availability')), ['warn', 2]);
 });
+
+test('offer.price says where a borrowed offer was taken from, and nothing on a normal page', () => {
+  const md = '<div itemscope itemtype="https://schema.org/Product"><span itemprop="name">Shirt</span><meta itemprop="sku" content="S1"></div>';
+  assert.equal(run(page(md + ogMeta), 'offer.price').message, '1 offer with a price, taken from opengraph');
+  assert.equal(run(ok(), 'offer.price').message, '1 offer with a price');
+});

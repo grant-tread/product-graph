@@ -95,3 +95,13 @@ test('validation errors keep their message', () => {
   const r = callOn(bad, 'search_products', { query: 'x' }).result;
   assert.equal(r.content[0].text, 'limit: must be a finite number');
 });
+
+test('compare_offers shows borrowedFrom for an offer taken from another extractor', () => {
+  const MD = '<div itemscope itemtype="https://schema.org/Product"><span itemprop="name">Shirt</span><meta itemprop="sku" content="S1"></div>';
+  const OG = '<meta property="og:type" content="product"><meta property="og:title" content="Shirt | Shop"><meta property="product:price:amount" content="93.00"><meta property="product:price:currency" content="USD">';
+  const store = openStore(join(tempDir('pg-cmp-'), 'b.db'));
+  for (const g of captureToGraphs({ url: 'https://shop.example.com/p/shirt', capturedAt: '2026-12-01T10:00:00.000Z', contentType: 'text/html', body: `<html><head>${MD}${OG}</head></html>` })) store.merge(g);
+  const id = store.findNodes({ type: 'Product' })[0]!.id;
+  const text = callOn(store, 'compare_offers', { productId: id }).result.content[0].text;
+  assert.match(text, /"borrowedFrom":"opengraph"/);
+});

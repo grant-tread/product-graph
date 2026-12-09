@@ -5,6 +5,7 @@ export interface Observation {
   readonly observedAt: string; readonly price: string; readonly priceCurrency: string; // '' when the prop is missing
   readonly availability: string | null; readonly url: string | null;
   readonly sellerId: string | null; readonly seller: string | null;
+  readonly borrowedFrom: string | null;
 }
 
 const str = (n: GraphNode | null | undefined, key: string): string | null => {
@@ -36,6 +37,7 @@ export function observationsOf(reader: GraphReader, productIds: readonly string[
         url: str(node, 'url'),
         sellerId: org?.id ?? null,
         seller: str(org, 'name'),
+        borrowedFrom: str(node, 'borrowedFrom'),
       });
     }
   }
