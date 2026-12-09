@@ -68,13 +68,17 @@ test('charset: a meta tag inside the first 1024 bytes works; one past it is igno
   const meta = '<meta charset="windows-1252">';
   assert.equal(await get(HTML, Buffer.from(`${meta}\x80`, 'latin1')), `${meta}€`);
   const http4 = '<meta http-equiv="Content-Type" content="text/html; charset=windows-1252">';
-  assert.equal(await get(HTML, Buffer.from(`${http4}\x80`, 'latin1')), `${http4}�`.replace('�', '€'));
+  assert.equal(await get(HTML, Buffer.from(`${http4}\x80`, 'latin1')), `${http4}\u20ac`);
   const late = `${' '.repeat(1030)}${meta}\x80`;
   assert.equal(await get(HTML, Buffer.from(late, 'latin1')), `${' '.repeat(1030)}${meta}�`);
 });
 
 test('charset: the header beats a meta tag', async () => {
   assert.equal(await get('text/html; charset=utf-8', Buffer.from('<meta charset=windows-1252>€')), '<meta charset=windows-1252>€');
+});
+
+test('charset: a lone 0xEF byte is not a BOM', async () => {
+  assert.equal(await get('text/html; charset=windows-1252', Buffer.from([0xef, 0x80])), 'ï€');
 });
 
 test('charset: a BOM beats the header, and is stripped', async () => {

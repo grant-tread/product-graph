@@ -249,4 +249,22 @@ test('argument errors: relative, non-http and credential URLs', async () => {
   await rejects(fetchPlain('ftp://example.test/'), 'url must be an absolute http(s) URL');
   await rejects(fetchPlain('http://u:p@example.test/'), 'url has credentials');
   await rejects(fetchPlain('http://user@example.test/'), 'url has credentials');
+  await rejects(fetchPlain('http://:p@example.test/'), 'url has credentials');
+});
+
+test('every redirect status is followed', async () => {
+  for (const code of [301, 302, 303, 307, 308]) {
+    const s = await serve((req, res) => {
+      if (req.url === '/') { res.statusCode = code; res.setHeader('Location', '/b'); res.end(); } else html('b')(req, res);
+    });
+    assert.equal((await fetchPlain(`http://127.0.0.1:${s.port}/`, {}, loopbackOnly)).body, 'b');
+  }
+});
+
+test('hostile deadline: a resolver that settles after the deadline does not connect', async () => {
+  const s = await serve(html('x'));
+  const late = () => new Promise<{ address: string; family: number }[]>((r) => setTimeout(() => r([{ address: '127.0.0.1', family: 4 }]), 300));
+  await rejects(fetchPlain(`http://shop.test:${s.port}/`, { timeoutMs: 150 }, { ...loopbackOnly, resolve: late }), 'timed out');
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(s.conns, 0);
 });
