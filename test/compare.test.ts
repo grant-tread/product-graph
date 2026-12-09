@@ -197,3 +197,12 @@ test('non-Product node is null; no offers gives empty currencies; missing name i
   const r = compare(f, 'product:gtin:5')!;
   assert.deepEqual([r.name, r.currencies, r.alternateIds], ['', [], []]);
 });
+
+test('an offer with borrowedFrom carries it; one without has no such key', () => {
+  const f = fixture();
+  addOffer(f, G, 'offer:1', 'Amy', { ...o('20.00', T1), borrowedFrom: 'opengraph' });
+  addOffer(f, G, 'offer:2', 'Bob', o('25.00', T1));
+  const [a, b] = compare(f)!.currencies[0].offers;
+  assert.equal(a.borrowedFrom, 'opengraph');
+  assert.equal(Object.hasOwn(b, 'borrowedFrom'), false);
+});

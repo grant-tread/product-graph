@@ -47,6 +47,7 @@ const byPrice = (a: Observation, b: Observation): number =>
 const toOffer = (o: Observation): ComparedOffer => ({
   offerId: o.offerId, seller: o.seller, price: o.price, priceCurrency: o.priceCurrency,
   availability: o.availability, url: o.url, capturedAt: o.observedAt,
+  ...(o.borrowedFrom !== null && { borrowedFrom: o.borrowedFrom }),
 });
 
 export function compareOffers(reader: GraphReader, productId: string): OfferComparison | null {

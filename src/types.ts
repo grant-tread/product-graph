@@ -152,6 +152,7 @@ export interface ComparedOffer {
   readonly availability: string | null; // local name, e.g. "InStock"
   readonly url: string | null;
   readonly capturedAt: string;          // the offer's observedAt
+  readonly borrowedFrom?: string;       // extractor name, only when the offer was taken from another extractor
 }
 export interface OfferComparison {
   readonly productId: string;                 // canonical id
