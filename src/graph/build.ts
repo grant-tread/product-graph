@@ -59,7 +59,7 @@ export function buildLocalGraph(input: ProductRecord): LocalGraph {
       node(orgId, 'Organization', { name: sellerName }),
       node(offerId, 'Offer', clean({
         price: o.price, priceCurrency: o.priceCurrency, availability: o.availability,
-        url: o.url ?? canonical, observedAt: capturedAt,
+        url: o.url ?? canonical, observedAt: capturedAt, borrowedFrom: o.borrowedFrom,
       })),
     );
     edges.push(edge(pid, 'offers', offerId), edge(offerId, 'seller', orgId), edge(captureId, 'observed', offerId));

@@ -306,6 +306,7 @@ The manifest, the baseline and the pages are untrusted input.
 - JSON-LD: an offer with no `price` takes it from `priceSpecification`: the first of the first 10 entries that has no `priceType` and a valid price.
 - JSON-LD: `@type` may be a full schema.org URL (`https://schema.org/Product`).
 - JSON-LD: a product under `mainEntity` is found.
+- Borrowed offers: when the first extractor that finds anything returns exactly one product with no offers, its offers are taken from the first later extractor that returns exactly one product with offers (not when both have a GTIN and they differ; at most 100 offers). Each borrowed offer carries `borrowedFrom: <extractor name>`.
 - JSON-LD: an `offers` entry that is only an `@id` reference is resolved to the node with that id, in the same block first, then the first block that defines it. Offers reached through a reference are capped at 100 per product (inline offers are not).
 
 ### Kill test on real pages
