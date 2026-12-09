@@ -282,3 +282,11 @@ test('offer.price says where a borrowed offer was taken from, and nothing on a n
   assert.equal(run(page(md + ogMeta), 'offer.price').message, '1 offer with a price, taken from opengraph');
   assert.equal(run(ok(), 'offer.price').message, '1 offer with a price');
 });
+
+test('offer.price pluralises with 2 offers, borrowed or not', () => {
+  assert.equal(run(ok({ offers: [offer(), offer({ price: '60.00' })] }), 'offer.price').message, '2 offers with a price');
+  const off = (p: string) => `<div itemprop="offers" itemscope itemtype="https://schema.org/Offer"><meta itemprop="price" content="${p}"><meta itemprop="priceCurrency" content="EUR"></div>`;
+  const md = `<div itemscope itemtype="https://schema.org/Product"><span itemprop="name">Widget</span>${off('59.00')}${off('60.00')}</div>`;
+  const bare = ld({ name: 'Widget' });
+  assert.equal(run(page(bare + md), 'offer.price').message, '2 offers with a price, taken from microdata');
+});
