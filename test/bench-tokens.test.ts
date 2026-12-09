@@ -5,6 +5,7 @@ import {
   ARM_IDS, AUDIT_DEFAULT_CAPTURED_AT, AVAILABILITY_TEXT, CHECKS, PROFILES, STATUS_SCORE, TASK_FAMILIES,
   TOKEN_THRESHOLDS,
 } from '../src/bench/types.ts';
+import { auditPage } from '../src/audit/checks.ts';
 import { CURRENCY_CODES, estTokens, jsonLdText, priceIndex, productFile, visibleText } from '../src/bench/tokens.ts';
 import type { ProductRecord } from '../src/types.ts';
 import { cpuMs } from './cpu-time.ts';
@@ -376,4 +377,70 @@ test('priceIndex: European boundary rows', () => {
   assert.equal(priceIndex('1234.567', '1234567'), -1);
   assert.equal(priceIndex('1.29,00', '129'), -1);
   assert.equal(priceIndex('1.2990,00', '12990'), -1);
+});
+
+test('priceIndex: a digit run glued to a word does not swallow the price', () => {
+  assert.equal(priceIndex('Cod. PRTICR000 362,90 € Tasse', '362.9'), 15);
+  assert.equal(priceIndex('Cod. PRTICR 362,90 €', '362.9'), 12);
+  assert.equal(priceIndex('A1 299,00 €', '299'), 3);
+  assert.equal(priceIndex('x9 59,95 €', '59.95'), 3);
+  assert.equal(priceIndex('SKU9 1.299,00 €', '1299'), 5);
+});
+
+test('priceIndex: glued restart keeps grouped prices and code-prefixed numbers', () => {
+  assert.equal(priceIndex('ab 1 299,00 €', '299'), -1);
+  assert.equal(priceIndex('ab 1 299,00 €', '1299'), 3);
+  assert.equal(priceIndex('USD1 299,00', '1299'), 3);
+  assert.equal(priceIndex('USD1 299,00', '299'), -1);
+  assert.equal(priceIndex('AB000 111 362,90', '362.9'), -1);
+  assert.equal(priceIndex('AB000 111 362,90', '111362.9'), 6);
+});
+
+test('priceIndex: a dot is not a word boundary and Art.12 stays pinned', () => {
+  assert.equal(priceIndex('X000.362,90 €', '362.9'), -1);
+  assert.equal(priceIndex('X12,345.00', '345'), -1);
+  assert.equal(priceIndex('Art.12 362,90', '362.9'), -1);
+});
+
+test('priceIndex keeps no state between calls', () => {
+  assert.equal(priceIndex('A000 1 1 1 1 1 A7 362,90', '362.9'), 18);
+  assert.equal(priceIndex('A7 362,90', '362.9'), 3);
+});
+
+test('auditPage: glued code before the price still passes text.price and tokens.answerAt', () => {
+  const ld = JSON.stringify({ '@type': 'Product', name: 'Tasse', offers: { '@type': 'Offer', price: '362.90', priceCurrency: 'EUR' } });
+  const results = auditPage({
+    url: 'https://shop.test/p/1', capturedAt: '2026-01-01T00:00:00.000Z', contentType: 'text/html',
+    body: `<html><body><script type="application/ld+json">${ld}</script><p>Cod. PRTICR000</p><p>362,90 €</p></body></html>`,
+  }, undefined);
+  for (const id of ['text.price', 'tokens.answerAt']) assert.equal(results.find((r) => r.id === id)!.status, 'pass', id);
+});
+
+test('priceIndex linear: 400,000 glued groups', () => {
+  for (const text of ['A' + '000 '.repeat(400000) + 'x', 'A000 '.repeat(400000)]) {
+    const ms = cpuMs(() => priceIndex(text, '362.9'));
+    assert.ok(ms < 2000, `took ${ms} ms`);
+  }
+});
+
+test('priceIndex: a glued decimal before a grouped price does not swallow it', () => {
+  assert.equal(priceIndex('EU42,5 129,95 €', '129.95'), 7);
+  assert.equal(priceIndex('Rohr Ø12,5 100,00 €', '100'), 11);
+});
+
+test('auditPage: glued decimal size before the price still passes text.price', () => {
+  const ld = JSON.stringify({ '@type': 'Product', name: 'Schuh', offers: { '@type': 'Offer', price: '129.95', priceCurrency: 'EUR' } });
+  const results = auditPage({
+    url: 'https://shop.test/p/1', capturedAt: '2026-01-01T00:00:00.000Z', contentType: 'text/html',
+    body: `<html><body><script type="application/ld+json">${ld}</script><p>Größe EU42,5</p><p>129,95 €</p></body></html>`,
+  }, undefined);
+  assert.equal(results.find((r) => r.id === 'text.price')!.status, 'pass');
+});
+
+test('priceIndex linear: a long glued digit run', () => {
+  const texts = ['A' + '1'.repeat(200000) + ' 129,95 €', 'A1 ' + '111 '.repeat(100000) + '129,95 €', 'A' + '1'.repeat(200000) + ',5 129,95 €'];
+  for (const text of texts) {
+    const ms = cpuMs(() => priceIndex(text, '129.95'));
+    assert.ok(ms < 1000, `took ${ms} ms`);
+  }
 });

@@ -159,19 +159,28 @@ const codePrefixed = (text: string, i: number): boolean =>
 
 const isSeparator = (c: string | undefined): boolean => c === '.' || c === ',';
 
+/** True when a number starting at `start` is glued to a word (`A59`); a capital ISO code in front does not count. */
+const glued = (text: string, start: number): boolean => alnumBefore(text, start) && !codePrefixed(text, start);
+
 /** A number is standalone unless glued to a word (`A59`) or part of a longer decimal (`59,95`, `1.299,00`). */
 function isStandalone(text: string, start: number, end: number): boolean {
   const before = text[start - 1];
-  if (alnumBefore(text, start) && !codePrefixed(text, start)) return false;
+  if (glued(text, start)) return false;
   if (isSeparator(before) && DIGIT_RE.test(text[start - 2] ?? '')) return false;
   // The thousands branch can stop mid-run (`1,2345` matches `1,234`), so a digit right after also disqualifies.
   if (DIGIT_RE.test(text[end] ?? '')) return false;
   return !(isSeparator(text[end]) && DIGIT_RE.test(text[end + 1] ?? ''));
 }
 
-function firstStandalone(text: string, re: RegExp, price: string, normalize: (token: string) => string): number {
-  for (const m of text.matchAll(re)) {
-    if (isStandalone(text, m.index, m.index + m[0].length) && comparePrice(normalize(m[0]), price) === 0) return m.index;
+function firstStandalone(text: string, pattern: RegExp, price: string, normalize: (token: string) => string): number {
+  const re = new RegExp(pattern.source, pattern.flags); // fresh lastIndex: no state between calls
+  for (let m = re.exec(text); m !== null; m = re.exec(text)) {
+    const end = m.index + m[0].length;
+    if (isStandalone(text, m.index, end) && comparePrice(normalize(m[0]), price) === 0) return m.index;
+    // A glued match (`PRTICR000 362,90`): its first digit run belongs to the word, rescan right after it.
+    // Only a space after that run is a word boundary; after `,` or `.` (`EU42,5 129,95`) go on after the whole match.
+    const run = /^\d+/.exec(m[0])![0].length;
+    if (glued(text, m.index) && m[0][run] === ' ') re.lastIndex = m.index + run;
   }
   return -1;
 }
