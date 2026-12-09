@@ -86,6 +86,9 @@ function validateOffer(value: unknown, path: string): void {
   nullableString(o.availability, `${path}.availability`);
   nullableString(o.seller, `${path}.seller`);
   if (o.url !== null) httpUrl(o.url, `${path}.url`);
+  if (o.borrowedFrom !== undefined && string(o.borrowedFrom, `${path}.borrowedFrom`).length === 0) {
+    fail(`${path}.borrowedFrom`, 'must be a non-empty string when present');
+  }
 }
 
 export function validateProductRecord(value: unknown): ProductRecord {

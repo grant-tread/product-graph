@@ -17,6 +17,7 @@ export interface OfferRecord {
   readonly availability: string | null; // schema.org local name, e.g. "InStock"
   readonly seller: string | null;       // seller display name
   readonly url: string | null;          // absolute http(s) URL
+  readonly borrowedFrom?: string;       // extractor name when the offer came from another extractor than the record's
 }
 
 export interface ProductRecord {
