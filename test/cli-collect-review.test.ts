@@ -77,6 +77,7 @@ test('the usage text lists collect and review', () => {
   const r = cli('collect', validDir());
   assert.equal(r.status, 2);
   assert.match(r.stderr, /^ {2}collect <dir> --list <file> \[--fetch plain\|firecrawl\]$/m);
+  assert.match(r.stderr, /^ {2}capture-url <url> \[--out <dir>\] \[--fetch plain\|firecrawl\]$/m);
   assert.match(r.stderr, /^ {2}review <dir> \[--review <file>\] \[--write\] \[--format text\|json\]$/m);
 });
 
@@ -164,4 +165,13 @@ test('collect --fetch firecrawl reads the FIRECRAWL env (a bad one stops the run
   assert.equal(fc.status, 2, fc.stderr);
   assert.match(errorLine(fc.stderr), /^error: collect: .*FIRECRAWL_API_URL/);
   assert.equal(run1('--fetch', 'plain').status, 1);
+});
+
+test('capture-url without --fetch still uses Firecrawl; with --fetch plain it does not', () => {
+  const env = { ...process.env, FIRECRAWL_API_URL: 'notaurl' }; // child process only
+  const go = (...f: string[]) => spawnSync('node', [CLI, 'capture-url', 'http://127.0.0.1:1/', ...f], { encoding: 'utf8', timeout: 30000, env });
+  const fc = go();
+  assert.equal(fc.status, 1, fc.stderr);
+  assert.equal(errorLine(fc.stderr), 'error: FIRECRAWL_API_URL must be an http(s) URL without query or fragment');
+  assert.match(errorLine(go('--fetch', 'plain').stderr), /address not allowed/);
 });

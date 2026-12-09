@@ -493,3 +493,10 @@ test('fetcher is recorded as given; FILE lines and reused p-files get none; kept
   await collect({ dir: s.dir, list: s.listPath, fetchPage: s.fetchPage, delayMs: 0 });
   assert.deepEqual(readFileSync(join(s.dir, 'audit.json')), before);
 });
+
+test('a fetched entry is written with its keys in the order file, url, role, capturedAt, fetcher', async () => {
+  const s = setup(U1);
+  await run(s);
+  const entry = JSON.parse(readFileSync(join(s.dir, 'audit.json'), 'utf8')).pages[0];
+  assert.deepEqual(Object.keys(entry), ['file', 'url', 'role', 'capturedAt', 'fetcher']);
+});
