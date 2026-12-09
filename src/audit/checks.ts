@@ -3,6 +3,7 @@ import type { CheckId, CheckResult, CheckStatus, Expected } from '../bench/types
 import { CHECKS, TOKEN_THRESHOLDS } from '../bench/types.ts';
 import { estTokens, priceIndex, productFile, visibleText } from '../bench/tokens.ts';
 import { defaultExtractors, extractProducts } from '../extract/index.ts';
+import { jsonLdBlockCounts } from '../extract/jsonld.ts';
 import { availabilityOf, currencyOf, gtinFrom } from '../extract/normalize.ts';
 import { productId } from '../graph/ids.ts';
 import { comparePrice } from '../price.ts';
@@ -77,7 +78,7 @@ function truthMatch(r: ProductRecord | undefined, expected: Expected | undefined
     bad.length === 0 ? 'page matches the manifest' : `page differs from the manifest on ${bad.map((m) => m.field).join(', ')}`);
 }
 
-/** Runs the 11 page checks, in CHECKS order. */
+/** Runs the 12 page checks, in CHECKS order. */
 export function auditPage(input: CaptureInput, expected: Expected | undefined): readonly CheckResult[] {
   const records = extractProducts(input, defaultExtractors);
   const r = records[0];
@@ -128,6 +129,12 @@ export function auditPage(input: CaptureInput, expected: Expected | undefined): 
       if (idx < 0) return res('tokens.answerAt', 'fail', null, 'price is missing from the visible text');
       const t = estTokens(text.slice(0, idx));
       return res('tokens.answerAt', tier(t, T.answerAt), t, `price appears after ${t} tokens`);
+    },
+    'jsonld.valid': () => {
+      const { blocks, invalid } = jsonLdBlockCounts(input.body);
+      if (blocks === 0) return skip('jsonld.valid', 'no JSON-LD on the page');
+      if (invalid === 0) return res('jsonld.valid', 'pass', { blocks, invalid }, `${blocks} JSON-LD block${blocks === 1 ? '' : 's'} parse${blocks === 1 ? 's' : ''}`);
+      return res('jsonld.valid', 'fail', { blocks, invalid }, `${invalid} of ${blocks} JSON-LD blocks are not valid JSON`);
     },
   };
   return CHECKS.filter((c) => c.scope === 'page').map((c) => byId[c.id]());

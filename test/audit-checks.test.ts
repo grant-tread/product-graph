@@ -25,9 +25,10 @@ const micro = (price: string, avail: string) =>
   `<link itemprop="availability" href="https://schema.org/${avail}"></div></div>`;
 const ogMeta = `<meta property="og:type" content="product"><meta property="og:title" content="Widget"><meta property="product:price:amount" content="59.00"><meta property="product:price:currency" content="EUR">`;
 
-test('returns the 11 page checks in CHECKS order', () => {
+test('returns the 12 page checks in CHECKS order', () => {
   const expected = CHECKS.filter((c) => c.scope === 'page').map((c) => c.id);
-  assert.equal(expected.length, 11);
+  assert.equal(expected.length, 12);
+  assert.equal(expected.at(-1), 'jsonld.valid');
   for (const i of [ok(), page('nothing'), input('')]) assert.deepEqual(auditPage(i, undefined).map((r) => r.id), expected);
 });
 

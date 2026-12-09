@@ -283,6 +283,18 @@ function ldScriptBodies(html: string): readonly string[] {
   return bodies;
 }
 
+/** Counts the JSON-LD blocks the extractor sees and how many fail JSON.parse; the text is never returned. */
+export function jsonLdBlockCounts(html: string): { readonly blocks: number; readonly invalid: number } {
+  let blocks = 0;
+  let invalid = 0;
+  for (const body of ldScriptBodies(html)) {
+    if (body.trim() === '') continue;
+    blocks++;
+    try { JSON.parse(body); } catch { invalid++; }
+  }
+  return { blocks, invalid };
+}
+
 function documents(input: CaptureInput): readonly unknown[] {
   if (input.contentType === 'application/json') return [parseJson(input.body)];
   return ldScriptBodies(input.body).map(parseJson);

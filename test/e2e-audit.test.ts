@@ -30,6 +30,7 @@ const A: Record<string, Status> = {
   'variants.count': 'pass',      // expected 1, one record
   'tokens.ratio': 'pass',        // 10 text tokens against a longer product file, ratio well under 10
   'tokens.answerAt': 'fail',     // price absent from the text, so the answer is never reached
+  'jsonld.valid': 'pass',        // one JSON-LD block, it parses
 };
 const B: Record<string, Status> = {
   ...A,
@@ -68,10 +69,10 @@ test('audit of the kettle fixtures matches the hand-derived statuses', () => {
   });
   assert.deepEqual(report.site[1].value, []);
 
-  // Score over own page A plus site checks. Scored page weights 3+3+1+3+2+2+4+2+1+1 = 22, earned 22-2-1 = 19;
-  // site.identity weight 3 at warn = 1.5 of 3; 100 * 20.5 / 25 = 82.
-  assert.equal(report.score, 82);
-  assert.deepEqual(report.counts, { pass: 8, warn: 1, fail: 2, skip: 2, info: 0 });
+  // Score over own page A plus site checks. Scored page weights 3+3+1+3+2+2+4+2+1+1+1 = 23, earned 23-2-1 = 20;
+  // site.identity weight 3 at warn = 1.5 of 3; 100 * 21.5 / 26 = 82.7, rounds to 83.
+  assert.equal(report.score, 83);
+  assert.deepEqual(report.counts, { pass: 9, warn: 1, fail: 2, skip: 2, info: 0 });
   assert.deepEqual(report.regressions, []);
 });
 
@@ -84,7 +85,7 @@ test('repeat runs are byte-identical in text and JSON', () => {
     assert.equal(a.stdout, b.stdout);
   }
   const text = audit(MANIFEST, 'text').stdout;
-  assert.match(text, /^product-graph audit: score 82\/100 \(pass 8, warn 1, fail 2, skip 2, info 0\)\n/);
+  assert.match(text, /^product-graph audit: score 83\/100 \(pass 9, warn 1, fail 2, skip 2, info 0\)\n/);
   assert.match(text, /^ {2}FAIL {2}text\.price {2}/m);
   assert.match(text, /^ {2}FAIL {2}tokens\.answerAt {2}/m);
   assert.match(text, /^ {2}WARN {2}site\.identity {2}/m);
