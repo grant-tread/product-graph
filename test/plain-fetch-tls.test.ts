@@ -62,3 +62,12 @@ test('a redirect from https to http is refused and the plain server sees nothing
     (e) => e instanceof CaptureError && e.message === 'redirect from https to http');
   assert.equal(plainHits, 0);
 });
+
+test('a redirect from https to https is followed', async () => {
+  const server = https.createServer({ key: fixture('trusted.key'), cert: fixture('trusted.crt') }, (req, res) => {
+    if (req.url === '/') { res.statusCode = 302; res.setHeader('Location', '/b'); res.end(); return; }
+    res.setHeader('Content-Type', 'text/html'); res.end('second');
+  });
+  const port = await listen(server);
+  assert.equal((await fetchPlain(`https://shop.test:${port}/`, {}, pinned)).body, 'second');
+});

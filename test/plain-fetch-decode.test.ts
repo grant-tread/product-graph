@@ -117,6 +117,32 @@ test('every UTF-16 meta label is ignored, in any case', async () => {
   }
 });
 
+test('BOM bytes only count when all of them are there, in order', async () => {
+  const win = 'text/html; charset=windows-1252';
+  assert.equal(await get(win, Buffer.from([0x41, 0x42, 0xbf])), 'AB¿');
+  assert.equal(await get(win, Buffer.from([0xef, 0x41, 0xbf])), 'ïA¿');
+  assert.equal(await get(win, Buffer.from([0x41, 0xbb, 0xbf])), 'A»¿');
+  assert.equal(await get(win, Buffer.from([0x41, 0xfe])), 'Aþ');
+  assert.equal(await get(win, Buffer.from([0xff, 0x41])), 'ÿA');
+  assert.equal(await get(win, Buffer.from([0x41, 0xff])), 'Aÿ');
+  assert.equal(await get(win, Buffer.from([0xfe, 0x41])), 'þA');
+});
+
+test('the Content-Type charset parameter may lack or have spaces around its pieces', async () => {
+  assert.equal(await get('text/html;charset=windows-1252', Buffer.from([0x80])), '€');
+  assert.equal(await get('text/html;  charset=windows-1252', Buffer.from([0x80])), '€');
+  assert.equal(await get('text/html; charset =windows-1252', Buffer.from([0x80])), '€');
+});
+
+test('meta handling: tags without a charset are skipped, spaced equals works, an unknown label wins first', async () => {
+  const plain = '<meta name=viewport content=width>café';
+  assert.equal(await get(HTML, Buffer.from(plain)), plain);
+  const spaced = '<meta charset =windows-1252>';
+  assert.equal(await get(HTML, Buffer.from(`${spaced}\x80`, 'latin1')), `${spaced}€`);
+  const two = '<meta charset=bogus-9><meta charset=windows-1252>';
+  assert.equal(await get(HTML, Buffer.from(`${two}\x80`, 'latin1')), `${two}�`);
+});
+
 test('prototype names are not content encodings', async () => {
   for (const enc of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
     await rejectsWith(get(HTML, Buffer.from('x'), enc), 'unsupported content-encoding');

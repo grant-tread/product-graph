@@ -405,6 +405,28 @@ test('resolver answers that are not IP literals or not a list are refused withou
   assert.equal(s.conns, 0);
 });
 
+test('a null entry from the resolver is refused without connecting', async () => {
+  const s = await serve(html('x'));
+  for (const list of [[null], [undefined]]) {
+    await rejects(fetchPlain(`http://shop.test:${s.port}/`, {}, { allow: () => true, resolve: async () => list as never }), 'address not allowed');
+  }
+  assert.equal(s.conns, 0);
+});
+
+test('the default resolver returns every address for a name (localhost, answered locally)', async () => {
+  const s = await serve(html('local'));
+  const out = await fetchPlain(`http://localhost:${s.port}/`, {}, { allow: (a) => a === '127.0.0.1' || a === '::1' });
+  assert.equal(out.body, 'local');
+});
+
+test('an allow that throws on the response check gives the coded fetch error', async () => {
+  const s = await serve(html('x'));
+  let calls = 0;
+  const allow = () => { if (calls++ === 0) return true; throw Object.assign(new Error('SECRET'), { code: 'ECODE_X' }); };
+  await rejects(fetchPlain(`http://127.0.0.1:${s.port}/`, { timeoutMs: 5000 }, { allow }), 'fetch failed: ECODE_X');
+  assert.equal(calls, 2);
+});
+
 test('the media type is trimmed before the parameter', async () => {
   const s = await serve((_q, res) => { res.setHeader('Content-Type', 'text/html ; charset=utf-8'); res.end('ok'); });
   assert.equal((await fetchPlain(`http://127.0.0.1:${s.port}/`, {}, loopbackOnly)).body, 'ok');
