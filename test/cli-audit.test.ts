@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { estTokens, visibleText } from '../src/bench/tokens.ts';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -520,4 +520,59 @@ test('in-process helper and CLI agree: status, stdout and error line', () => {
 
 test('an AuditInputError reaches the CLI as exit 2 with the audit: prefix', () => {
   rejects(audit(setup({ 'a.html': PRODUCT }, '[]')), /manifest must be an object/);
+});
+
+// ---- T59: manifest fetcher and the fetched count ----
+
+test('fetcher plain and firecrawl are accepted', () => {
+  for (const fetcher of ['plain', 'firecrawl']) {
+    const r = withManifest(onlyEntry({ fetcher }));
+    assert.equal(r.status, 0, r.stderr);
+  }
+  const json = JSON.parse(auditIn(setup({ 'a.html': PRODUCT }, onlyEntry({ fetcher: 'firecrawl' })), '--format', 'json').stdout);
+  assert.equal(json.pages[0].fetcher, 'firecrawl');
+});
+
+test('fetcher with any other value is rejected with the exact message', () => {
+  for (const fetcher of ['Plain', '', 1, null, 'firecrawl ', []]) {
+    const r = withManifest(onlyEntry({ fetcher }));
+    assert.equal(r.status, 2);
+    assert.equal(errorLine(r), 'error: audit: manifest.pages[0].fetcher must be "plain" or "firecrawl"');
+  }
+  const at2 = withManifest({ pages: [entry('a.html'), entry('b.html'), entry('c.html', { fetcher: 'x' })] });
+  assert.equal(errorLine(at2), 'error: audit: manifest.pages[2].fetcher must be "plain" or "firecrawl"');
+});
+
+test('a mixed corpus counts fetched pages per fetcher, competitors included', () => {
+  const dir = setup({ 'p1.html': PRODUCT, 'p2.html': PRODUCT, 'p3.html': PRODUCT, 'n1.html': NO_PRODUCT, 'n2.html': NO_PRODUCT }, {
+    pages: [
+      entry('p1.html', { fetcher: 'plain' }), entry('p2.html', { fetcher: 'plain', role: 'competitor' }), entry('n1.html', { fetcher: 'plain' }),
+      entry('p3.html', { fetcher: 'firecrawl' }), entry('n2.html'),
+    ],
+  });
+  assert.equal(auditIn(dir).stdout.split('\n\n')[1], 'fetched pages with a product: plain 2 of 3, firecrawl 1 of 1');
+  const json = JSON.parse(auditIn(dir, '--format', 'json').stdout);
+  assert.deepEqual(json.fetched, [{ fetcher: 'plain', pages: 3, withProduct: 2 }, { fetcher: 'firecrawl', pages: 1, withProduct: 1 }]);
+  assert.deepEqual(json.pages.map((p: any) => p.fetcher), ['plain', 'plain', 'plain', 'firecrawl', undefined]);
+  assert.equal('fetcher' in json.pages[4], false);
+});
+
+test('a manifest without fetcher has no fetched key and no fetcher key', () => {
+  const dir = good();
+  const json = JSON.parse(auditIn(dir, '--format', 'json').stdout);
+  assert.equal('fetched' in json, false);
+  assert.deepEqual(Object.keys(json.pages[0]), ['file', 'url', 'role', 'visibleTokens', 'checks']);
+  assert.doesNotMatch(auditIn(dir).stdout, /fetched/);
+});
+
+test('a baseline that carries fetched is still accepted', () => {
+  const dir = setup({ 'a.html': PRODUCT }, { pages: [entry('a.html', { fetcher: 'plain' })] });
+  const base = baselineFor(dir, () => {});
+  assert.ok(JSON.parse(readFileSync(base, 'utf8')).fetched);
+  assert.equal(auditIn(dir, '--baseline', base).status, 0);
+});
+
+test('an entry without fetcher gives a page object with no fetcher key in process', () => {
+  const { report } = runAudit({ dir: good() });
+  assert.equal(Object.hasOwn(report.pages[0]!, 'fetcher'), false);
 });

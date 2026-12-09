@@ -34,7 +34,12 @@ export function buildReport(pages: readonly AuditPage[], site: readonly CheckRes
   }
   // Every term is a multiple of 0.5, so this division rounds once and .5 cases are exact.
   const score = total === 0 ? FULL_SCORE : Math.round((FULL_SCORE * weighted) / total);
-  return { version: 1, score, counts, pages, site, regressions: [] };
+  const fetched = (['plain', 'firecrawl'] as const).flatMap((fetcher) => {
+    const mine = pages.filter((page) => page.fetcher === fetcher);
+    const withProduct = mine.filter((page) => page.checks.some((c) => c.id === 'extract.found' && c.status === 'pass')).length;
+    return mine.length === 0 ? [] : [{ fetcher, pages: mine.length, withProduct }];
+  });
+  return { version: 1, score, counts, pages, site, ...(fetched.length === 0 ? {} : { fetched }), regressions: [] };
 }
 
 function checkRegressions(file: string, current: readonly CheckResult[], baseline: readonly CheckResult[]): Regression[] {
@@ -78,6 +83,9 @@ export function renderText(report: AuditReport): string {
   const c = report.counts;
   const summary = `product-graph audit: score ${report.score}/100 (pass ${c.pass}, warn ${c.warn}, fail ${c.fail}, skip ${c.skip}, info ${c.info})`;
   const blocks = [summary];
+  if (report.fetched !== undefined) {
+    blocks.push(`fetched pages with a product: ${report.fetched.map((f) => `${f.fetcher} ${f.withProduct} of ${f.pages}`).join(', ')}`);
+  }
   for (const page of report.pages) {
     blocks.push([`${page.file} [${page.role}]`, ...page.checks.map(checkLine)].join('\n'));
   }

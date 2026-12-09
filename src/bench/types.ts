@@ -47,6 +47,7 @@ export interface ManifestEntry {
   readonly capturedAt?: string;   // ISO 8601 UTC with ms; default AUDIT_DEFAULT_CAPTURED_AT
   readonly role: 'own' | 'competitor';
   readonly expected?: Expected;
+  readonly fetcher?: 'plain' | 'firecrawl';
 }
 export interface Manifest { readonly pages: readonly ManifestEntry[] }
 export const AUDIT_DEFAULT_CAPTURED_AT = '2000-01-01T00:00:00.000Z';
@@ -55,6 +56,7 @@ export interface AuditPage {
   readonly file: string;
   readonly url: string;
   readonly role: 'own' | 'competitor';
+  readonly fetcher?: 'plain' | 'firecrawl';  // from the manifest entry; absent when it has none
   readonly visibleTokens: number;            // estTokens(visibleText(body))
   readonly checks: readonly CheckResult[];   // the 11 page checks, CHECKS order
 }
@@ -70,6 +72,7 @@ export interface AuditReport {
   readonly counts: { readonly pass: number; readonly warn: number; readonly fail: number; readonly skip: number; readonly info: number };
   readonly pages: readonly AuditPage[];      // manifest order
   readonly site: readonly CheckResult[];     // the 2 site checks, CHECKS order
+  readonly fetched?: readonly { readonly fetcher: 'plain' | 'firecrawl'; readonly pages: number; readonly withProduct: number }[]; // plain, then firecrawl; absent when no page has a fetcher
   readonly regressions: readonly Regression[];
 }
 export interface SitePage {
