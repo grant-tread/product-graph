@@ -55,10 +55,11 @@ node src/cli.ts search lamp
 ## Live capture (self-hosted Firecrawl)
 
 ```
-node src/cli.ts capture-url <url> [--out <dir>]
+node src/cli.ts capture-url <url> [--out <dir>] [--fetch plain|firecrawl]
 ```
 
-Fetches the page through your own Firecrawl server (HTTP only, `rawHtml` format; our JSON-LD
+`--fetch plain` skips Firecrawl and fetches the page itself (see the kill test, step 2); the default is
+`firecrawl`. Otherwise it fetches the page through your own Firecrawl server (HTTP only, `rawHtml` format; our JSON-LD
 extractor does the parsing, no LLM or paid API) and writes the same graph files as `capture`.
 The Firecrawl stack must already be running; if it is not, the command exits 1 with
 "firecrawl unreachable". Firecrawl is AGPL-3.0; we only call it over HTTP.
@@ -312,19 +313,26 @@ build the corpus and print the tally. Keep everything in the gitignored `corpus/
 1. Write a list file, one line per page: `URL` or `URL<TAB>FILE`. `FILE` is a page you saved from a browser,
    a relative `.html` name inside the folder. Blank lines and lines starting with `#` are ignored. The list is
    at most 1 MiB and 10,000 lines.
-2. `node src/cli.ts collect corpus --list list.txt` creates the folder if needed and writes `corpus/audit.json`
-   with every page as role `own`. A URL-only line is fetched through your Firecrawl server (same `FIRECRAWL_*`
-   variables as `capture-url`) and saved as `p-<12 hex of sha256(url)>.html`. `collect` waits 2 s between
-   fetches and resumes without refetching saved pages. Entries already in `audit.json` are kept unchanged.
+2. `node src/cli.ts collect corpus --list list.txt [--fetch plain|firecrawl]` creates the folder if needed and
+   writes `corpus/audit.json` with every page as role `own`. A URL-only line is fetched and saved as
+   `p-<12 hex of sha256(url)>.html`; the entry records `fetcher`. The default is `--fetch plain`: a plain HTTP
+   GET with `User-Agent: product-graph-audit/1`, a 30 s limit per page (DNS, connect and body together) and a
+   10 MiB limit on the page, compressed or decoded. It follows at most 5 redirects, and it runs no JavaScript
+   and keeps no cookies, so a page that builds its product data in the browser is saved without a product. It
+   uses no proxy and does not read robots.txt. `--fetch firecrawl` goes through your Firecrawl server instead
+   (same `FIRECRAWL_*` variables as `capture-url`); the address check below applies only to plain fetching, because with `--fetch firecrawl` the Firecrawl server fetches the page and our check does not run. `collect` waits 2 s between fetches and resumes without
+   refetching saved pages. Entries already in `audit.json` are kept unchanged.
 3. `collect` prints `added`, `kept` and `skipped` (line number and reason) as JSON. It exits 0 with no skips and
-   1 with any. A skipped line never stops the run. Reasons include a malformed line, an invalid or duplicate URL, a page that looks like Shopify and a failed fetch; the `skipped` list in the output gives each one. Loopback and private-address URLs are allowed, since you write the list. The manifest stops at
+   1 with any. A skipped line never stops the run. Reasons include a malformed line, an invalid or duplicate URL, a page that looks like Shopify and a failed fetch; the `skipped` list in the output gives each one. `--fetch plain` never connects to a loopback, private, link-local or other non-public address, on the first request or on a redirect (`address not allowed`); it refuses a redirect from https to http (`redirect from https to http`), more than 5 redirects (`too many redirects`), a redirect with no usable `Location` (`bad redirect`), any status other than 200 (`target page returned status <n>`), a page that is not HTML (`not an HTML page`), an unsupported or broken `Content-Encoding` (`unsupported content-encoding`, `could not decode the page`), a page over 10 MiB (`page is larger than 10485760 bytes`), a failed name lookup (`dns lookup failed`), a timeout (`timed out`) and a network error (`fetch failed: <code>`). So local test pages go in with a `URL<TAB>FILE` line. The manifest stops at
    1 MiB and 10,000 entries; later lines are skipped and say why.
-4. `node src/cli.ts audit corpus` as above.
+4. `node src/cli.ts audit corpus` as above. It also prints `fetched pages with a product: plain 31 of 47`
+   (one item per fetcher in the manifest), the pages fetched without a browser that had a product on them.
 5. `node src/cli.ts review corpus --write` writes `corpus/review.json` (or `--review <file>`) with one entry
    per finding, where a finding is a failed check of an own page. Edit each `verdict` by hand: `"real"`,
    `"not-real"` or `null`. `--write` keeps existing verdicts and notes. An entry that matches no current finding
    (the file, check id or message changed) is stale and is counted as such; a stale entry with a verdict is
-   kept, a stale entry without one is dropped.
+   kept, a stale entry without one is dropped. A page that came back with status 200 but is a bot challenge
+   ("checking your browser" or similar) also shows as no product; mark those findings `not-real` by hand.
 6. `node src/cli.ts review corpus [--format text|json]` prints the tally and exits 0. A page is
    confirmed when it has at least one `real` finding. The verdict is `pass` when confirmed pages are at least
    30% of pages, `stop` when even confirming every unreviewed page cannot reach 30%, otherwise `open`. Fewer

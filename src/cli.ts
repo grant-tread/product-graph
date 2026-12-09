@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { captureToGraphs } from './pipeline.ts';
 import { captureLive, firecrawlConfigFromEnv } from './capture/firecrawl.ts';
+import { fetchPlain } from './capture/plain.ts';
 import { saveLocalGraph, loadLocalGraph } from './graph/file.ts';
 import { serveStdio } from './mcp/server.ts';
 import { ConfigError, httpConfig, isLoopbackHost, type HttpConfig } from './mcp/http-policy.ts';
@@ -33,13 +34,13 @@ export class TextOutput {
 
 const USAGE = `usage:
   capture <file.html|file.json> --url <url> [--at <iso>] [--out <dir>]
-  capture-url <url> [--out <dir>]
+  capture-url <url> [--out <dir>] [--fetch plain|firecrawl]
   merge <graph.json>... [--db <path>]
   get <productId> [--db <path>]
   search <text> [--db <path>]
   history <productId> [--db <path>]
   audit <dir> [--manifest <file>] [--baseline <file>] [--min-score <0-100>] [--format text|json]
-  collect <dir> --list <file>
+  collect <dir> --list <file> [--fetch plain|firecrawl]
   review <dir> [--review <file>] [--write] [--format text|json]
   bench [--format text|json]
   mcp [--db <path>]
@@ -150,6 +151,7 @@ export function run(argv: readonly string[]): unknown {
         'min-score': { type: 'string' },
         format: { type: 'string' },
         list: { type: 'string' },
+        fetch: { type: 'string' },
         review: { type: 'string' },
         write: { type: 'boolean' },
       },
@@ -163,6 +165,8 @@ export function run(argv: readonly string[]): unknown {
   if (auditOnly && cmd !== 'audit') throw new UsageError(`${cmd ?? 'command'}: --${auditOnly} is only for audit`);
   if (values.format !== undefined && cmd !== 'audit' && cmd !== 'bench' && cmd !== 'review') throw new UsageError(`${cmd ?? 'command'}: --format is only for audit, bench and review`);
   if (values.list !== undefined && cmd !== 'collect') throw new UsageError(`${cmd ?? 'command'}: --list is only for collect`);
+  if (values.fetch !== undefined && cmd !== 'collect' && cmd !== 'capture-url') throw new UsageError(`${cmd ?? 'command'}: --fetch is only for collect and capture-url`);
+  if (values.fetch !== undefined && values.fetch !== 'plain' && values.fetch !== 'firecrawl') throw new UsageError(`${cmd}: --fetch must be plain or firecrawl`);
   const reviewOnly = (['review', 'write'] as const).find((k) => values[k] !== undefined);
   if (reviewOnly && cmd !== 'review') throw new UsageError(`${cmd ?? 'command'}: --${reviewOnly} is only for review`);
   const foreign = (['db', 'url', 'at', 'out', 'host', 'port'] as const).find((k) => values[k] !== undefined);
@@ -174,7 +178,8 @@ export function run(argv: readonly string[]): unknown {
   if (cmd === 'capture-url') {
     if (args.length !== 1) throw new UsageError('capture-url: expected one url');
     const out = values.out ?? 'data/graphs';
-    return captureLive(args[0]!, firecrawlConfigFromEnv()).then((input) => writeGraphs(input, out));
+    const capturePage = values.fetch === 'plain' ? fetchPlain(args[0]!) : captureLive(args[0]!, firecrawlConfigFromEnv());
+    return capturePage.then((input) => writeGraphs(input, out));
   }
   if (cmd === 'mcp') {
     if (args.length !== 0) throw new UsageError('mcp: takes no arguments');
@@ -211,7 +216,7 @@ export function run(argv: readonly string[]): unknown {
   if (cmd === 'collect') {
     if (args.length !== 1) throw new UsageError('collect: expected one directory');
     if (values.list === undefined) throw new UsageError('collect: --list is required');
-    return collect({ dir: args[0]!, list: values.list }).then(
+    return collect({ dir: args[0]!, list: values.list, fetcher: values.fetch as 'plain' | 'firecrawl' | undefined }).then(
       (r) => new TextOutput(`${JSON.stringify(r, null, 2)}\n`, r.skipped.length > 0 ? 1 : 0),
       (e) => { throw new UsageError(`collect: ${e instanceof AuditInputError ? e.message : `internal error (${e instanceof Error ? e.name : 'Error'})`}`); },
     );
