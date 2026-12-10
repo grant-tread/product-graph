@@ -92,7 +92,10 @@ const isRef = (o: Obj): boolean => Object.keys(o).every((k) => REF_KEYS.has(k));
 
 const MAX_REF_OFFERS = 100; // per product: offers reached through any @id reference
 
-interface RefBudget { left: number }
+interface Drops { products: number; offers: number }
+
+// drops is passed only by jsonLdDrops; the extractor leaves it out, so both share one walk.
+interface RefBudget { left: number; readonly drops?: Drops }
 
 function offersOf(
   v: unknown, base: string, ids: OfferIds, seen: Set<Obj>, budget: RefBudget, viaRef = false, nested = false,
@@ -101,7 +104,10 @@ function offersOf(
   const out: OfferRecord[] = [];
   // An offer reached through a reference spends the budget; inline offers never do.
   const take = (r: OfferRecord | null, referenced: boolean): void => {
-    if (r === null) return;
+    if (r === null) {
+      if (budget.drops !== undefined) budget.drops.offers++;
+      return;
+    }
     if (referenced) budget.left--;
     out.push(r);
   };
@@ -149,7 +155,7 @@ function sharedOf(p: Obj, base: string): Shared {
   };
 }
 
-function productOf(p: Obj, input: CaptureInput, g: Shared | null, ids: OfferIds): ProductRecord | null {
+function productOf(p: Obj, input: CaptureInput, g: Shared | null, ids: OfferIds, drops?: Drops): ProductRecord | null {
   const own_ = sharedOf(p, input.url);
   const name = own_.name ?? g?.name ?? null;
   if (name === null) return null;
@@ -162,7 +168,7 @@ function productOf(p: Obj, input: CaptureInput, g: Shared | null, ids: OfferIds)
     brand: own_.brand ?? g?.brand ?? null,
     category: own_.category.length > 0 ? own_.category : (g?.category ?? []),
     images: own_.images.length > 0 ? own_.images : (g?.images ?? []),
-    offers: offersOf(own(p, 'offers'), input.url, ids, new Set(), { left: MAX_REF_OFFERS }),
+    offers: offersOf(own(p, 'offers'), input.url, ids, new Set(), { left: MAX_REF_OFFERS, drops }),
     source: { url: input.url, capturedAt: input.capturedAt, extractor: 'jsonld' },
   };
 }
@@ -212,7 +218,7 @@ function variantsOf(group: Obj, ids: ReadonlyMap<string, Obj>): readonly Obj[] {
   return items.map((i) => resolve(i, ids)).filter((o): o is Obj => o !== null && isPlainProduct(o));
 }
 
-function productsIn(found: Found, all: ReadonlyMap<string, Obj>, input: CaptureInput, limit: number): readonly ProductRecord[] {
+function productsIn(found: Found, all: ReadonlyMap<string, Obj>, input: CaptureInput, limit: number, drops?: Drops): readonly ProductRecord[] {
   const { nodes, ids } = found;
   const offerIds: OfferIds = { local: ids, all };
   const groupOf = new Map<Obj, Obj>(); // variant -> first group that lists it
@@ -244,8 +250,9 @@ function productsIn(found: Found, all: ReadonlyMap<string, Obj>, input: CaptureI
   const emit = (p: Obj, group: Obj | null): void => {
     if (done.has(p) || out.length >= limit) return;
     done.add(p);
-    const r = productOf(p, input, group === null ? null : sharedOfGroup(group), offerIds);
+    const r = productOf(p, input, group === null ? null : sharedOfGroup(group), offerIds, drops);
     if (r !== null) out.push(r);
+    else if (drops !== undefined) drops.products++;
   };
   for (const n of nodes) {
     if (out.length >= limit) break;
@@ -314,17 +321,26 @@ function documents(input: CaptureInput): readonly unknown[] {
   return ldScriptBodies(input.body).map(parseJson);
 }
 
+function walk(input: CaptureInput, drops?: Drops): ProductRecord[] {
+  const out: ProductRecord[] = [];
+  const found = documents(input).map(findNodes);
+  const all = new Map<string, Obj>();
+  for (const f of found) for (const [id, n] of f.ids) if (!all.has(id)) all.set(id, n);
+  for (const f of found) {
+    if (out.length >= MAX_PRODUCTS) break;
+    out.push(...productsIn(f, all, input, MAX_PRODUCTS - out.length, drops));
+  }
+  return out;
+}
+
+/** Counts only: Products dropped for no name, and Offers dropped for no usable price and currency. */
+export function jsonLdDrops(input: CaptureInput): { readonly products: number; readonly offers: number } {
+  const drops: Drops = { products: 0, offers: 0 };
+  walk(input, drops);
+  return { products: drops.products, offers: drops.offers };
+}
+
 export const jsonLdExtractor: Extractor = {
   name: 'jsonld',
-  extract(input) {
-    const out: ProductRecord[] = [];
-    const found = documents(input).map(findNodes);
-    const all = new Map<string, Obj>();
-    for (const f of found) for (const [id, n] of f.ids) if (!all.has(id)) all.set(id, n);
-    for (const f of found) {
-      if (out.length >= MAX_PRODUCTS) break;
-      out.push(...productsIn(f, all, input, MAX_PRODUCTS - out.length));
-    }
-    return out.map(validateProductRecord);
-  },
+  extract: (input) => walk(input).map(validateProductRecord),
 };
