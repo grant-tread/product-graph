@@ -129,3 +129,66 @@ test('audit: MadeToOrder counts as availability', () => {
   assert.deepEqual([r.status, r.value], ['pass', 1]);
   assert.equal(r.message, '1 of 1 offers state availability');
 });
+
+const offerSkuOf = (offers: unknown, extra: object = {}): string | null =>
+  run({ '@type': 'Product', name: 'Stol', ...extra, offers })[0]!.sku;
+const O = (o: object = {}) => ({ '@type': 'Offer', price: '10', priceCurrency: 'PLN', ...o });
+
+test('offer sku: single inline Offer is read', () => {
+  assert.equal(offerSkuOf(O({ sku: 'SQ1' })), 'SQ1');
+  assert.equal(offerSkuOf([O({ sku: 'SQ1' })]), 'SQ1');
+});
+
+test('offer sku: numeric Offer sku follows R1', () => {
+  assert.equal(offerSkuOf(O({ sku: 77 })), '77');
+  assert.equal(offerSkuOf(O({ sku: 7.5 })), null);
+  assert.equal(offerSkuOf(O({ sku: -7 })), null);
+});
+
+test('offer sku: Product sku wins', () => {
+  assert.equal(offerSkuOf(O({ sku: 'SQ1' }), { sku: 'P1' }), 'P1');
+});
+
+test('offer sku: unusable Product sku falls back to the Offer', () => {
+  for (const sku of ['', '  ', 1.5, -3, undefined]) assert.equal(offerSkuOf(O({ sku: 'SQ1' }), { sku }), 'SQ1', String(sku));
+});
+
+test('offer sku: two Offers give none', () => {
+  assert.equal(offerSkuOf([O({ sku: 'A' }), O({ sku: 'B' })]), null);
+});
+
+test('offer sku: non-object entries are ignored before counting', () => {
+  assert.equal(offerSkuOf([O({ sku: 'A' }), 'x', 5, null, [O({ sku: 'B' })]]), 'A');
+});
+
+test('offer sku: AggregateOffer gives none', () => {
+  assert.equal(offerSkuOf({ '@type': 'AggregateOffer', lowPrice: '1', priceCurrency: 'PLN', sku: 'A' }), null);
+});
+
+test('offer sku: @type forms', () => {
+  for (const t of ['http://schema.org/Offer', 'https://schema.org/Offer', ['Offer']]) {
+    assert.equal(offerSkuOf({ ...O({ sku: 'A' }), '@type': t }), 'A', String(t));
+  }
+});
+
+test('offer sku: a reference gives none, an @id with other fields is read', () => {
+  const ref = { '@type': 'Product', name: 'Stol', offers: { '@id': '#o' } };
+  assert.equal(run(ref)[0]!.sku, null);
+  assert.equal(offerSkuOf(O({ '@id': '#o', sku: 'A' })), 'A');
+});
+
+test('offer sku: only sku is read from the Offer', () => {
+  const r = run({ '@type': 'Product', name: 'Stol', offers: O({ mpn: 'MPN123', gtin13: '4006381333931' }) })[0]!;
+  assert.deepEqual([r.sku, r.mpn, r.gtin], [null, null, null]);
+});
+
+test('offer sku: ProductGroup offers are not read for the sku', () => {
+  const g = { '@type': 'ProductGroup', name: 'Stol', offers: O({ sku: 'G' }), hasVariant: [{ '@type': 'Product', name: 'Stol red', offers: O({ price: '5' }) }] };
+  assert.ok(run(g).every((r) => r.sku === null));
+});
+
+test('audit: Offer sku identifies by sku', () => {
+  const page = ldPage({ '@type': 'Product', name: 'Stol', offers: O({ sku: 'SQ6397096' }) });
+  const r = auditPage(page, undefined).find((c) => c.id === 'identity.key')!;
+  assert.deepEqual([r.status, r.value], ['warn', 'sku']);
+});

@@ -76,6 +76,13 @@ function offerOf(o: Obj, base: string, aggregate: boolean): OfferRecord | null {
   };
 }
 
+// Only a lone inline Offer speaks for the product: several offers usually carry per-variant SKUs.
+function offerSku(v: unknown): string | null {
+  const objs = (Array.isArray(v) ? v : [v]).filter(isObj);
+  const o = objs.length === 1 ? objs[0]! : null;
+  return o !== null && hasType(o, 'Offer') && !isRef(o) ? idText(own(o, 'sku')) : null;
+}
+
 interface OfferIds {
   readonly local: ReadonlyMap<string, Obj>; // the product's own block
   readonly all: ReadonlyMap<string, Obj>; // whole page, first block wins
@@ -149,7 +156,7 @@ function productOf(p: Obj, input: CaptureInput, g: Shared | null, ids: OfferIds)
   return {
     name,
     description: own_.description ?? g?.description ?? null,
-    sku: idText(own(p, 'sku')),
+    sku: idText(own(p, 'sku')) ?? offerSku(own(p, 'offers')),
     gtin: gtinOf(p),
     mpn: idText(own(p, 'mpn')),
     brand: own_.brand ?? g?.brand ?? null,

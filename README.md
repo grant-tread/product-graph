@@ -102,6 +102,7 @@ Nothing is re-keyed: links are stored in a table and resolved at read time.
 Product ids, first match wins: `product:gtin:<gtin>`; `product:mpn:<brand>:<mpn>` when brand and MPN are set and the MPN is not junk; `product:sku:<host>:<sku>`; else `product:url:<hash>`.
 So two listings with brand "Acme" and MPN "N/A" are two products. Older `product:mpn:<brand>:<junk>` ids keep resolving; no new capture writes them.
 In JSON-LD a `sku`, `mpn` or `gtin` given as a whole non-negative number is read as its digits; other numbers are ignored.
+When a Product has no usable `sku`, the `sku` of its single inline Offer (not an AggregateOffer or `@id` reference, and only when there is exactly one) is used.
 
 Known limit: a weaker key never pulls a stronger one, so a shop that showed brand+MPN+SKU
 once and GTIN+SKU later can end up as two products.
