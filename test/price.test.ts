@@ -57,7 +57,7 @@ test('comparePrice throws TypeError for anything that is not a price', () => {
 });
 
 test('pricesAgree rounds half-up to 2 decimals before comparing', () => {
-  const same: [string, string][] = [['38.71', '38.707901'], ['38.707901', '38.71'], ['38.7079', '38.707901'], ['38.7149', '38.71'], ['38.715', '38.72'], ['59', '59.00'], ['038.706', '38.71'],
+  const same: [string, string][] = [['38.71', '38.707901'], ['38.707901', '38.71'], ['38.7079', '38.707901'], ['38.7149', '38.71'], ['38.715', '38.72'], ['59', '59.00'], ['38.7', '38.70'], ['038.706', '38.71'],
     ['0.999', '1'], ['9.995', '10.00'], ['99.999', '100'], ['0.004', '0'], ['0.005', '0.01'], ['999999999999999999999999.995', '1000000000000000000000000']];
   for (const [a, b] of same) assert.equal(pricesAgree(a, b), true, `${a} ${b}`);
   const differ: [string, string][] = [['38.71', '38.704'], ['38.70', '38.705'], ['38.7', '38.71'], ['38', '38.4'], ['1.2345', '1.2399']];
@@ -72,4 +72,10 @@ test('pricesAgree is fast on a 200 000-digit fraction', () => {
 test('pricesAgree throws TypeError for anything that is not a price', () => {
   assert.throws(() => pricesAgree('abc', '1'), TypeError);
   assert.throws(() => pricesAgree(1 as unknown as string, '1'), TypeError);
+});
+
+test('pricesAgree throws a pricesAgree TypeError for an invalid string with a long fraction, in both orders', () => {
+  const named = (e: unknown) => e instanceof TypeError && e.message.includes('pricesAgree');
+  assert.throws(() => pricesAgree('1.2345x', '1.23'), named);
+  assert.throws(() => pricesAgree('1.23', '1.2345x'), named);
 });
