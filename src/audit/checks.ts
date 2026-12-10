@@ -3,7 +3,8 @@ import type { CheckId, CheckResult, CheckStatus, Expected } from '../bench/types
 import { CHECKS, TOKEN_THRESHOLDS } from '../bench/types.ts';
 import { estTokens, priceIndex, productFile, visibleText } from '../bench/tokens.ts';
 import { defaultExtractors, extractProducts } from '../extract/index.ts';
-import { jsonLdBlockCounts } from '../extract/jsonld.ts';
+import { jsonLdBlockCounts, jsonLdDrops } from '../extract/jsonld.ts';
+import { microdataDrops } from '../extract/microdata.ts';
 import { availabilityOf, currencyOf, gtinFrom } from '../extract/normalize.ts';
 import { canonicalUrl, productId } from '../graph/ids.ts';
 import { comparePrice, pricesAgree } from '../price.ts';
@@ -78,6 +79,20 @@ function truthMatch(r: ProductRecord | undefined, expected: Expected | undefined
     bad.length === 0 ? 'page matches the manifest' : `page differs from the manifest on ${bad.map((m) => m.field).join(', ')}`);
 }
 
+type Drops = { readonly products: number; readonly offers: number };
+
+/** '; dropped: ...' naming what the extractors discarded, from counts and fixed words only; '' when nothing was. */
+function dropNote(input: CaptureInput): string {
+  const part = (n: number, kind: string, what: string, noun: string): string[] =>
+    n > 0 ? [`${n} ${kind} ${noun}${n === 1 ? '' : 's'} ${what}`] : [];
+  const group = (kind: string, d: Drops): string[] => [
+    ...part(d.products, kind, 'without a name', 'Product'),
+    ...part(d.offers, kind, 'without a usable price and currency', 'Offer'),
+  ];
+  const parts = [...group('jsonld', jsonLdDrops(input)), ...group('microdata', microdataDrops(input))];
+  return parts.length === 0 ? '' : `; dropped: ${parts.join(', ')}`;
+}
+
 /** Runs the 12 page checks, in CHECKS order. */
 export function auditPage(input: CaptureInput, expected: Expected | undefined): readonly CheckResult[] {
   const records = extractProducts(input, defaultExtractors);
@@ -89,10 +104,11 @@ export function auditPage(input: CaptureInput, expected: Expected | undefined): 
   const text = visibleText(input.body);
   const idx = shown ? priceIndex(text, shown.price) : -1;
   const T = TOKEN_THRESHOLDS;
+  const withNote = (c: CheckResult): CheckResult => c.status === 'warn' || c.status === 'fail' ? { ...c, message: c.message + dropNote(input) } : c;
 
   const byId: Record<string, () => CheckResult> = {
-    'extract.found': () => res('extract.found', records.length >= 1 ? 'pass' : 'fail', records.length,
-      `${records.length} product${records.length === 1 ? '' : 's'} found`),
+    'extract.found': () => withNote(res('extract.found', records.length >= 1 ? 'pass' : 'fail', records.length,
+      `${records.length} product${records.length === 1 ? '' : 's'} found`)),
     'identity.key': () => {
       if (!r) return skip('identity.key', 'no product found');
       const kind = productId(r).split(':')[1] as 'gtin' | 'mpn' | 'sku' | 'url';
@@ -104,12 +120,12 @@ export function auditPage(input: CaptureInput, expected: Expected | undefined): 
       return res('identity.gtin', ok ? 'pass' : 'fail', r.gtin, ok ? 'gtin check digit is valid' : 'gtin check digit is wrong');
     },
     'offer.price': () => r
-      ? res('offer.price', r.offers.length >= 1 ? 'pass' : 'fail', r.offers.length, `${r.offers.length} offer${r.offers.length === 1 ? '' : 's'} with a price${r.offers[0]?.borrowedFrom ? `, taken from ${r.offers[0].borrowedFrom}` : ''}`)
+      ? withNote(res('offer.price', r.offers.length >= 1 ? 'pass' : 'fail', r.offers.length, `${r.offers.length} offer${r.offers.length === 1 ? '' : 's'} with a price${r.offers[0]?.borrowedFrom ? `, taken from ${r.offers[0].borrowedFrom}` : ''}`))
       : skip('offer.price', 'no product found'),
     'offer.availability': () => {
       if (!r || !o) return skip('offer.availability', 'no offer found');
       const n = r.offers.filter((x) => x.availability !== null).length;
-      return res('offer.availability', n === r.offers.length ? 'pass' : n > 0 ? 'warn' : 'fail', n, `${n} of ${r.offers.length} offers state availability`);
+      return withNote(res('offer.availability', n === r.offers.length ? 'pass' : n > 0 ? 'warn' : 'fail', n, `${n} of ${r.offers.length} offers state availability`));
     },
     'sources.agree': () => sourcesAgree(input),
     'text.price': () => shown

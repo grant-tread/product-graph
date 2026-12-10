@@ -252,6 +252,8 @@ Page checks run on every page. Only `own` pages are scored; competitor pages are
 
 Tokens are estimated as text length divided by 4, rounded up. `skip` and `info` results are not scored.
 
+When `extract.found`, `offer.price` or `offer.availability` warns or fails, its message ends with `; dropped: …` naming how many JSON-LD and microdata Products (no name) and Offers (no usable price and currency) the extractors discarded; status and value do not change.
+
 ### Score
 
 `round(100 * sum(weight * s) / sum(weight))` over the scored checks of own pages plus the site checks,

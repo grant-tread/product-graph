@@ -77,7 +77,7 @@ test('not-real findings do not count and keep stop', () => {
 
 test('a page with one real and one unreviewed finding counts once as confirmed', () => {
   const dir = corpus([{ file: 'a.html', html: NOPRICE }]);
-  writeReview(dir, [{ file: 'a.html', id: 'offer.price', message: '0 offers with a price', verdict: 'real' }]);
+  writeReview(dir, [{ file: 'a.html', id: 'offer.price', message: '0 offers with a price; dropped: 1 jsonld Offer without a usable price and currency', verdict: 'real' }]);
   const t = review({ dir });
   assert.equal(t.findings, 2);
   assert.equal(t.confirmedPages, 1);
@@ -88,7 +88,7 @@ test('a page with one real and one unreviewed finding counts once as confirmed',
 
 test('unreviewed page without a real finding is possible but not confirmed', () => {
   const dir = corpus([{ file: 'a.html', html: NOPRICE }]);
-  writeReview(dir, [{ file: 'a.html', id: 'offer.price', message: '0 offers with a price', verdict: 'not-real' }]);
+  writeReview(dir, [{ file: 'a.html', id: 'offer.price', message: '0 offers with a price; dropped: 1 jsonld Offer without a usable price and currency', verdict: 'not-real' }]);
   const t = review({ dir });
   assert.equal(t.confirmedPages, 0);
   assert.equal(t.possiblePages, 1);
@@ -160,8 +160,8 @@ test('byCheck lists checks with findings in CHECKS order with per-verdict counts
     { file: 'c.html', html: NOPRICE },
   ]);
   writeReview(dir, [
-    { file: 'a.html', id: 'offer.price', message: '0 offers with a price', verdict: 'real' },
-    { file: 'c.html', id: 'offer.price', message: '0 offers with a price', verdict: 'not-real' },
+    { file: 'a.html', id: 'offer.price', message: '0 offers with a price; dropped: 1 jsonld Offer without a usable price and currency', verdict: 'real' },
+    { file: 'c.html', id: 'offer.price', message: '0 offers with a price; dropped: 1 jsonld Offer without a usable price and currency', verdict: 'not-real' },
   ]);
   const t = review({ dir });
   assert.deepEqual(t.byCheck, [
@@ -180,7 +180,7 @@ test('write creates a file with every finding, null verdicts and empty notes', (
     version: 1,
     findings: [
       { file: 'a.html', id: 'identity.key', message: 'product identified by url', verdict: null, note: '' },
-      { file: 'a.html', id: 'offer.price', message: '0 offers with a price', verdict: null, note: '' },
+      { file: 'a.html', id: 'offer.price', message: '0 offers with a price; dropped: 1 jsonld Offer without a usable price and currency', verdict: null, note: '' },
       { file: 'b.html', id: 'extract.found', message: MSG, verdict: null, note: '' },
     ],
   });
