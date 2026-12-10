@@ -1,7 +1,7 @@
 import type { CaptureInput, Extractor, OfferRecord, ProductRecord } from '../types.ts';
 import { validateProductRecord } from '../validate.ts';
 import {
-  absUrl, availabilityOf, categoryOf, clipDescription, currencyOf, gtinFrom, isObj, own, priceOf, str,
+  absUrl, availabilityOf, categoryOf, clipDescription, currencyOf, gtinFrom, idText, isObj, own, priceOf, str,
 } from './normalize.ts';
 import type { Obj } from './normalize.ts';
 
@@ -149,9 +149,9 @@ function productOf(p: Obj, input: CaptureInput, g: Shared | null, ids: OfferIds)
   return {
     name,
     description: own_.description ?? g?.description ?? null,
-    sku: str(own(p, 'sku')),
+    sku: idText(own(p, 'sku')),
     gtin: gtinOf(p),
-    mpn: str(own(p, 'mpn')),
+    mpn: idText(own(p, 'mpn')),
     brand: own_.brand ?? g?.brand ?? null,
     category: own_.category.length > 0 ? own_.category : (g?.category ?? []),
     images: own_.images.length > 0 ? own_.images : (g?.images ?? []),

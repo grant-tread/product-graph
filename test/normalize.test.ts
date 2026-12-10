@@ -69,7 +69,7 @@ test('currencyOf', () => {
 });
 
 test('availabilityOf', () => {
-  for (const n of ['InStock', 'OutOfStock', 'PreOrder', 'BackOrder', 'Discontinued', 'LimitedAvailability', 'OnlineOnly', 'InStoreOnly', 'SoldOut', 'PreSale']) {
+  for (const n of ['InStock', 'OutOfStock', 'PreOrder', 'BackOrder', 'Discontinued', 'LimitedAvailability', 'OnlineOnly', 'InStoreOnly', 'SoldOut', 'PreSale', 'MadeToOrder', 'Reserved']) {
     assert.equal(availabilityOf(n), n);
     assert.equal(availabilityOf(`https://schema.org/${n}`), n);
     assert.equal(availabilityOf(`http://schema.org/${n}`), n);

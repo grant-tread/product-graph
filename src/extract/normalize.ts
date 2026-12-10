@@ -13,6 +13,12 @@ export function str(v: unknown): string | null {
   return t === '' ? null : t;
 }
 
+// Identifier text: a string as `str`, or a whole non-negative number (exact digits); anything else is dropped.
+export function idText(v: unknown): string | null {
+  if (typeof v === 'number') return Number.isSafeInteger(v) && v >= 0 ? String(v) : null;
+  return str(v);
+}
+
 const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
 };
@@ -50,8 +56,9 @@ export function absUrl(v: unknown, base: string): string | null {
 }
 
 export function gtinFrom(raw: unknown): string | null {
-  if (typeof raw !== 'string' && !(typeof raw === 'number' && Number.isFinite(raw))) return null;
-  const digits = String(raw).replace(/\D/g, '');
+  const s = idText(raw);
+  if (s === null) return null;
+  const digits = s.replace(/\D/g, '');
   return [8, 12, 13, 14].includes(digits.length) ? digits.padStart(14, '0') : null;
 }
 
@@ -73,7 +80,7 @@ export function currencyOf(v: unknown): string | null {
 }
 
 const AVAILABILITY = new Map<string, string>(
-  ['InStock', 'OutOfStock', 'PreOrder', 'BackOrder', 'Discontinued', 'LimitedAvailability', 'OnlineOnly', 'InStoreOnly', 'SoldOut', 'PreSale']
+  ['InStock', 'OutOfStock', 'PreOrder', 'BackOrder', 'Discontinued', 'LimitedAvailability', 'OnlineOnly', 'InStoreOnly', 'SoldOut', 'PreSale', 'MadeToOrder', 'Reserved']
     .map((n) => [n.toLowerCase(), n] as const),
 );
 AVAILABILITY.set('oos', 'OutOfStock');
