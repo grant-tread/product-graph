@@ -85,6 +85,8 @@ test('sources.agree', () => {
   assert.deepEqual(pick(run(both('49.00', 'InStock'), 'sources.agree')), ['fail', { sources: S, differs: ['price'] }]);
   assert.deepEqual(pick(run(both('59.00', 'OutOfStock'), 'sources.agree')), ['warn', { sources: S, differs: ['availability'] }]);
   assert.deepEqual(pick(run(both('49.00', 'OutOfStock'), 'sources.agree')), ['fail', { sources: S, differs: ['price', 'availability'] }]);
+  assert.deepEqual(pick(run(both('59.004', 'InStock'), 'sources.agree')), ['pass', { sources: S, differs: [] }]);
+  assert.deepEqual(pick(run(both('59.014', 'InStock'), 'sources.agree')), ['fail', { sources: S, differs: ['price'] }]);
   assert.deepEqual(pick(run(ok(), 'sources.agree')), ['skip', null]);
   assert.equal(run(page('x'), 'sources.agree').status, 'skip');
   const cur = page(ld(BASE) + micro('59.00', 'InStock').replace('content="EUR"', 'content="USD"'));
@@ -289,4 +291,11 @@ test('offer.price pluralises with 2 offers, borrowed or not', () => {
   const md = `<div itemscope itemtype="https://schema.org/Product"><span itemprop="name">Widget</span>${off('59.00')}${off('60.00')}</div>`;
   const bare = ld({ name: 'Widget' });
   assert.equal(run(page(bare + md), 'offer.price').message, '2 offers with a price, taken from microdata');
+});
+
+test('sources.agree: an unrounded price is the same price', () => {
+  const S = ['jsonld', 'opengraph'];
+  const p = (price: string) => ld({ ...BASE, offers: offer({ price: '38.71' }) }) + og(price, 'https://schema.org/InStock');
+  assert.deepEqual(pick(run(page(p('38.707901')), 'sources.agree')), ['pass', { sources: S, differs: [] }]);
+  assert.deepEqual(pick(run(page(p('38.704')), 'sources.agree')), ['fail', { sources: S, differs: ['price'] }]);
 });
