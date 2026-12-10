@@ -290,3 +290,27 @@ test('keyed donor: the graph node is keyed by the donor GTIN and the offer has n
   assert.equal(g.nodes.find((n) => n.type === 'Product')!.id, 'product:gtin:04052527000199');
   assert.equal(Object.keys(g.nodes.find((n) => n.type === 'Offer')!.props).includes('borrowedFrom'), false);
 });
+
+test('keyed donor: description, images and category are the donor\'s, not the decoy\'s or a mix', () => {
+  const decoy = ld({
+    '@type': 'Product', name: 'Acme GmbH', description: 'Decoy text', image: 'https://shop.example.org/decoy.jpg', category: 'Decoy > Cat',
+  });
+  const donor = MDK.replace('<span itemprop="name">Milk</span>',
+    '<span itemprop="name">Milk</span><meta itemprop="description" content="Real milk"><meta itemprop="image" content="https://shop.example.org/milk.jpg"><meta itemprop="category" content="Food > Dairy">');
+  const p = page(decoy + donor);
+  const expected = microdataExtractor.extract(p)[0]!;
+  assert.equal(expected.description, 'Real milk');
+  assert.deepEqual(expected.images, ['https://shop.example.org/milk.jpg']);
+  assert.ok(expected.category.length > 0);
+  const out = extractProducts(p);
+  assert.deepEqual(out, [expected]);
+  assert.ok(!out[0]!.images.some((i) => i.includes('decoy')));
+  assert.ok(!out[0]!.category.some((c) => c.includes('Decoy')));
+});
+
+test('keyed donor: a whole donor record keeps all 150 offers', () => {
+  const many = Array.from({ length: 150 }, (_, i) => offer(String(i + 1)));
+  const out = extractProducts(input, [stub('A', [rec([])]), stub('D', [rec(many, null, { sku: 'S1' })])]);
+  assert.equal(out[0]!.offers.length, 150);
+  assert.deepEqual(out[0]!.offers.map((o) => o.price), many.map((o) => o.price));
+});
