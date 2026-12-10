@@ -241,12 +241,12 @@ Page checks run on every page. Only `own` pages are scored; competitor pages are
 | `offer.price` | 3 | pass if the product has an offer with a price, else fail |
 | `offer.availability` | 2 | pass if every offer states availability, warn if some, fail if none |
 | `sources.agree` | 3 | each extractor that finds a product is compared with the first one on price, currency, gtin, availability: fail if price, currency or gtin differ, warn if only availability differs; skip with fewer than two sources. A price equal to any record's price of the first source is not a difference (a price with more than 2 fraction digits is first rounded half-up to 2, so 38.71 and 38.707901 agree), because variant pages list one record per variant and Open Graph shows the default one |
-| `text.price` | 2 | pass if the price appears in the visible text (found by number, `159.00` is not `59.00`; a number glued to a word, as in `PRTICR000 362,90`, is read from after the word's digits), else fail |
+| `text.price` | 2 | checks the offer whose `url` is the page URL (first offer if none is); pass if its price appears in the visible text (found by number, `159.00` is not `59.00`; a number glued to a word, as in `PRTICR000 362,90`, is read from after the word's digits), else fail |
 | `truth.match` | 4 | compares the page with `expected`: fail if gtin, price, currency or availability differ, warn if name, brand, mpn or sku differ; skip without expected values |
 | `variants.count` | 2 | pass if the number of products equals `expected.variants`, else fail; skip without it |
 | `tokens.ratio` | 1 | visible-text tokens divided by product-file tokens: pass up to 10, warn up to 40, else fail |
-| `tokens.answerAt` | 1 | tokens of visible text before the price: pass up to 2,000, warn up to 8,000, else fail |
 | `jsonld.valid` | 1 | JSON-LD blocks (not those inside HTML comments or other script bodies) that fail `JSON.parse`: skip with none, pass when all parse, fail otherwise |
+| `tokens.answerAt` | 1 | tokens of visible text before the price of the same offer as `text.price`: pass up to 2,000, warn up to 8,000, else fail |
 | `site.identity` | 3 | across all pages: fail if one valid gtin is claimed with two brand+mpn keys (own page involved); warn if one brand+mpn has two gtins (often variants) or an own page has no key; else pass |
 | `site.pricePosition` | 0 | info only: for each own page, the lowest and highest competitor price for the same gtin and currency; skip if none |
 
