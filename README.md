@@ -311,7 +311,7 @@ The manifest, the baseline and the pages are untrusted input.
 - JSON-LD: a product under `mainEntity` is found.
 - Borrowed offers: when the first extractor that finds anything returns exactly one product with no offers, its offers are taken from the first later extractor that returns exactly one product with offers (not when both have a GTIN and they differ; at most 100 offers). Each borrowed offer carries `borrowedFrom: <extractor name>`.
 - JSON-LD: an `offers` entry that is only an `@id` reference is resolved to the node with that id, in the same block first, then the first block that defines it. Offers reached through a reference are capped at 100 per product (inline offers are not).
-- JSON-LD scan: `<!-- -->` comments and whole script bodies are skipped; `--!>` does not end a comment, and `<script` or `<!--` inside an attribute, `<style>`, `<textarea>` or `<template>` is read as markup.
+- JSON-LD scan: `<!-- -->` comments and whole script bodies are skipped; `--!>` does not end a comment, and `<script` or `<!--` inside an attribute, `<style>`, `<textarea>`, `<title>`, `<xmp>`, `<iframe>`, `<noembed>`, `<noframes>`, `<noscript>`, `<plaintext>`, `<!x …>`, `<?x …>`, `</ …>`, a doctype, CDATA or double-escaped script content is read as markup.
 
 ### Kill test on real pages
 

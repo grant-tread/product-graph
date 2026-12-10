@@ -46,6 +46,19 @@ test('c11 <!-- inside a live body does not end it early', () =>
 test('c12 known limit: --!> does not end a comment, so the block after it is hidden', () =>
   expectPage('<!-- x --!>' + live + '<!-- y -->', { blocks: 0, invalid: 0 }, []));
 
+test('f1 a vertical tab is not an HTML delimiter, so it does not hide the next block', () =>
+  expectPage('<script\u000b>x' + live, { blocks: 1, invalid: 0 }, ['Live']));
+test('f2 </scripts> inside a script body does not end it', () =>
+  expectPage('<script>var a = "</scripts>"; /* <!-- */</script>' + live + '<!-- y -->', { blocks: 1, invalid: 0 }, ['Live']));
+test('u1 uppercase SCRIPT tags are matched', () => {
+  expectPage('<SCRIPT>var s="<!--";</SCRIPT>' + live, { blocks: 1, invalid: 0 }, ['Live']);
+  expectPage(`<SCRIPT TYPE="application/ld+json">${JSON.stringify(product('Up'))}</SCRIPT>`, { blocks: 1, invalid: 0 }, ['Up']);
+});
+test('u2 an opener with no > ends the scan without hanging', () => assert.deepEqual(jsonLdBlockCounts('</script><script x'), { blocks: 0, invalid: 0 }));
+test('u3 <script/> is an opener', () => expectPage('<script/>var s="<!--";</script>' + live, { blocks: 1, invalid: 0 }, ['Live']));
+test('u4 </script inside an opener attribute is not searched for the close', () =>
+  expectPage('<script data-x="a</script>">var s="<!--";</script>' + live, { blocks: 1, invalid: 0 }, ['Live']));
+
 const fast = (html: string, blocks: number) => {
   const t = performance.now();
   const r = jsonLdBlockCounts(html);
