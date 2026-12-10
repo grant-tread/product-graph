@@ -192,3 +192,20 @@ test('audit: Offer sku identifies by sku', () => {
   const r = auditPage(page, undefined).find((c) => c.id === 'identity.key')!;
   assert.deepEqual([r.status, r.value], ['warn', 'sku']);
 });
+
+test('offer sku: mpn never fills the sku', () => {
+  assert.equal(run({ '@type': 'Product', name: 'Stol', brand: 'Acme', mpn: 'M1', offers: O() })[0]!.sku, null);
+});
+
+test('offer sku: an Offer @id is not a sku', () => {
+  assert.equal(offerSkuOf(O({ '@id': 'https://shop.example.org/p/x#offer' })), null);
+});
+
+test('offer sku: a variant reads its own offer, never the group offer', () => {
+  const g = { '@type': 'ProductGroup', name: 'Stol', offers: O({ sku: 'G' }), hasVariant: [{ '@type': 'Product', name: 'Stol red', offers: O({ sku: 'A' }) }] };
+  assert.deepEqual(run(g).map((r) => r.sku), ['A']);
+});
+
+test('offer sku: an untyped Offer gives none', () => {
+  assert.equal(offerSkuOf({ price: '10', priceCurrency: 'PLN', sku: 'S' }), null);
+});
