@@ -271,9 +271,9 @@ function offerOf(o: Item, base: string, aggregate: boolean): OfferRecord | null 
   };
 }
 
-function offersOf(p: Item, base: string): readonly OfferRecord[] {
+function offersOf(p: Item, base: string, onDrop?: () => void): readonly OfferRecord[] {
   const out: OfferRecord[] = [];
-  const push = (r: OfferRecord | null): void => { if (r !== null) out.push(r); };
+  const push = (r: OfferRecord | null): void => { if (r !== null) out.push(r); else onDrop?.(); };
   for (const v of valuesOf(p, 'offers')) {
     if (typeof v === 'string') continue;
     if (isType(v, 'Offer')) push(offerOf(v, base, false));
@@ -286,7 +286,7 @@ function offersOf(p: Item, base: string): readonly OfferRecord[] {
   return out;
 }
 
-function productOf(p: Item, input: CaptureInput): ProductRecord | null {
+function productOf(p: Item, input: CaptureInput, onOfferDrop?: () => void): ProductRecord | null {
   const name = firstText(p, 'name');
   if (name === null) return null;
   return {
@@ -298,29 +298,42 @@ function productOf(p: Item, input: CaptureInput): ProductRecord | null {
     brand: nameOf(valuesOf(p, 'brand')[0]),
     category: categoryOf(firstText(p, 'category')),
     images: imagesOf(p, input.url),
-    offers: offersOf(p, input.url),
+    offers: offersOf(p, input.url, onOfferDrop),
     source: { url: input.url, capturedAt: input.capturedAt, extractor: 'microdata' },
   };
 }
 
+interface Drops { products: number; offers: number }
+
+// One walk for extract and microdataDrops. No page we found makes validateProductRecord or the walk throw on a microdata record (inputs are pre-normalised); the catches stay as a guard and are untested.
+function walk(input: CaptureInput, drops?: Drops): ProductRecord[] {
+  const out: ProductRecord[] = [];
+  if (input.contentType !== 'text/html') return out;
+  try {
+    for (const item of scan(input.body)) {
+      if (out.length >= MAX_PRODUCTS) break;
+      try {
+        const r = productOf(item, input, drops === undefined ? undefined : () => { drops.offers++; });
+        if (r !== null) out.push(validateProductRecord(r));
+        else if (drops !== undefined) drops.products++;
+      } catch {
+        // invalid record: drop it
+      }
+    }
+  } catch {
+    return [];
+  }
+  return out;
+}
+
 export const microdataExtractor: Extractor = {
   name: 'microdata',
-  extract(input) {
-    if (input.contentType !== 'text/html') return [];
-    try {
-      const out: ProductRecord[] = [];
-      for (const item of scan(input.body)) {
-        if (out.length >= MAX_PRODUCTS) break;
-        try {
-          const r = productOf(item, input);
-          if (r !== null) out.push(validateProductRecord(r));
-        } catch {
-          // invalid record: drop it
-        }
-      }
-      return out;
-    } catch {
-      return [];
-    }
-  },
+  extract: (input) => walk(input),
 };
+
+// Counts nameless Products and Offers without a usable price and currency; never throws.
+export function microdataDrops(input: CaptureInput): { readonly products: number; readonly offers: number } {
+  const drops: Drops = { products: 0, offers: 0 };
+  walk(input, drops);
+  return drops;
+}
