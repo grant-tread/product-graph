@@ -57,10 +57,36 @@ test('6: first record has no offer, later record names the page: checks run on i
   assert.deepEqual([p.status, p.value, a.status], ['pass', '7.00', 'pass']);
 });
 
-test('7: hostile fast linear: 20,000 offers none at the page URL', () => {
-  const offers = Array.from({ length: 20000 }, (_, i) => off('5.00', { url: `https://shop.example.org/o/${i}` }));
-  const body = ld({ '@type': 'Product', name: 'W', offers }) + '<p>5.00</p>';
-  const t = performance.now();
-  both(body);
-  assert.ok(performance.now() - t < 2000);
+test('8: page URL carrying tracking and fragment still matches a clean offer url', () => {
+  const body = grp(U) + '<p>Now 118.00</p>';
+  const rs = auditPage({ ...pg(body), url: U + '/?utm_source=a#top' }, undefined);
+  const p = get(rs, 'text.price');
+  assert.deepEqual([p.status, p.value], ['pass', '118']);
+});
+
+test('9: two offers name the page, the first wins', () => {
+  const body = ld({ '@type': 'Product', name: 'W', offers: [off('92', { url: U }), off('118', { url: U })] }) + '<p>Now 92.00</p>';
+  const [p, a] = both(body);
+  assert.deepEqual([p.status, p.value, a.status], ['pass', '92', 'pass']);
+});
+
+test('10: first record has no offers, a later offer at another URL is not used', () => {
+  const body = ld({ '@type': 'Product', name: 'A', sku: 'A' })
+    + ld({ '@type': 'Product', name: 'B', sku: 'B', offers: off('7.00', { url: 'https://shop.example.org/p/b' }) })
+    + '<p>7.00</p>';
+  const [p, a] = both(body);
+  assert.deepEqual([p.status, a.status], ['skip', 'skip']);
+});
+
+test('7: hostile fast linear: 20,000 offers none at the page URL cost at most 25x of 2,000', () => {
+  const run = (n: number): number => {
+    const offers = Array.from({ length: n }, (_, i) => off('5.00', { url: `https://shop.example.org/o/${i}` }));
+    const body = ld({ '@type': 'Product', name: 'W', offers }) + '<p>5.00</p>';
+    const t = performance.now();
+    both(body);
+    return performance.now() - t;
+  };
+  run(2000); // warm up
+  const small = Math.max(run(2000), 1);
+  assert.ok(run(20000) < small * 25);
 });
