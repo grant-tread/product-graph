@@ -271,9 +271,9 @@ function offerOf(o: Item, base: string, aggregate: boolean): OfferRecord | null 
   };
 }
 
-function offersOf(p: Item, base: string): readonly OfferRecord[] {
+function offersOf(p: Item, base: string, onDrop?: () => void): readonly OfferRecord[] {
   const out: OfferRecord[] = [];
-  const push = (r: OfferRecord | null): void => { if (r !== null) out.push(r); };
+  const push = (r: OfferRecord | null): void => { if (r !== null) out.push(r); else onDrop?.(); };
   for (const v of valuesOf(p, 'offers')) {
     if (typeof v === 'string') continue;
     if (isType(v, 'Offer')) push(offerOf(v, base, false));
@@ -286,7 +286,7 @@ function offersOf(p: Item, base: string): readonly OfferRecord[] {
   return out;
 }
 
-function productOf(p: Item, input: CaptureInput): ProductRecord | null {
+function productOf(p: Item, input: CaptureInput, onOfferDrop?: () => void): ProductRecord | null {
   const name = firstText(p, 'name');
   if (name === null) return null;
   return {
@@ -298,7 +298,7 @@ function productOf(p: Item, input: CaptureInput): ProductRecord | null {
     brand: nameOf(valuesOf(p, 'brand')[0]),
     category: categoryOf(firstText(p, 'category')),
     images: imagesOf(p, input.url),
-    offers: offersOf(p, input.url),
+    offers: offersOf(p, input.url, onOfferDrop),
     source: { url: input.url, capturedAt: input.capturedAt, extractor: 'microdata' },
   };
 }
@@ -324,3 +324,29 @@ export const microdataExtractor: Extractor = {
     }
   },
 };
+
+// Same walk and caps as extract; counts nameless Products and Offers without a usable price and currency.
+export function microdataDrops(input: CaptureInput): { readonly products: number; readonly offers: number } {
+  let products = 0;
+  let offers = 0;
+  try {
+    if (input.contentType !== 'text/html') return { products, offers };
+    let kept = 0;
+    for (const item of scan(input.body)) {
+      if (kept >= MAX_PRODUCTS) break;
+      try {
+        const r = productOf(item, input, () => { offers++; });
+        if (r === null) products++;
+        else {
+          validateProductRecord(r);
+          kept++;
+        }
+      } catch {
+        // invalid record: not counted
+      }
+    }
+  } catch {
+    // never throws
+  }
+  return { products, offers };
+}
