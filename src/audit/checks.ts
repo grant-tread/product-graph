@@ -5,7 +5,7 @@ import { estTokens, priceIndex, productFile, visibleText } from '../bench/tokens
 import { defaultExtractors, extractProducts } from '../extract/index.ts';
 import { jsonLdBlockCounts } from '../extract/jsonld.ts';
 import { availabilityOf, currencyOf, gtinFrom } from '../extract/normalize.ts';
-import { productId } from '../graph/ids.ts';
+import { canonicalUrl, productId } from '../graph/ids.ts';
 import { comparePrice, pricesAgree } from '../price.ts';
 import type { JsonValue } from '../types.ts';
 
@@ -82,9 +82,12 @@ function truthMatch(r: ProductRecord | undefined, expected: Expected | undefined
 export function auditPage(input: CaptureInput, expected: Expected | undefined): readonly CheckResult[] {
   const records = extractProducts(input, defaultExtractors);
   const r = records[0];
+  const here = canonicalUrl(input.url);
+  // The offer the page URL names (a variant page), else the first offer.
+  const shown = records.flatMap((x) => x.offers).find((x) => x.url !== null && canonicalUrl(x.url) === here) ?? r?.offers[0];
   const o = r?.offers[0];
   const text = visibleText(input.body);
-  const idx = o ? priceIndex(text, o.price) : -1;
+  const idx = shown ? priceIndex(text, shown.price) : -1;
   const T = TOKEN_THRESHOLDS;
 
   const byId: Record<string, () => CheckResult> = {
@@ -109,8 +112,8 @@ export function auditPage(input: CaptureInput, expected: Expected | undefined): 
       return res('offer.availability', n === r.offers.length ? 'pass' : n > 0 ? 'warn' : 'fail', n, `${n} of ${r.offers.length} offers state availability`);
     },
     'sources.agree': () => sourcesAgree(input),
-    'text.price': () => o
-      ? res('text.price', idx >= 0 ? 'pass' : 'fail', o.price, idx >= 0 ? 'price appears in the visible text' : 'price is missing from the visible text')
+    'text.price': () => shown
+      ? res('text.price', idx >= 0 ? 'pass' : 'fail', shown.price, idx >= 0 ? 'price appears in the visible text' : 'price is missing from the visible text')
       : skip('text.price', 'no offer found'),
     'truth.match': () => truthMatch(r, expected),
     'variants.count': () => {
@@ -125,7 +128,7 @@ export function auditPage(input: CaptureInput, expected: Expected | undefined): 
       return res('tokens.ratio', tier(ratio, T.ratio), Math.round(ratio * 100) / 100, `page text is ${Math.round(ratio * 100) / 100}x the product data`);
     },
     'tokens.answerAt': () => {
-      if (!o) return skip('tokens.answerAt', 'no offer found');
+      if (!shown) return skip('tokens.answerAt', 'no offer found');
       if (idx < 0) return res('tokens.answerAt', 'fail', null, 'price is missing from the visible text');
       const t = estTokens(text.slice(0, idx));
       return res('tokens.answerAt', tier(t, T.answerAt), t, `price appears after ${t} tokens`);
