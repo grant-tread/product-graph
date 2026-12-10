@@ -28,7 +28,7 @@ test('idText numbers', () => {
 });
 
 test('idText refused', () => {
-  for (const v of [5996.5, -5, 2 ** 53, 1e21, Infinity, NaN, true, null, [5996], { value: 5996 }]) assert.equal(idText(v), null, String(v));
+  for (const v of [5996.5, -1, -5, 2 ** 53, 1e21, Infinity, NaN, true, null, [5996], { value: 5996 }]) assert.equal(idText(v), null, String(v));
 });
 
 test('idText parsed forms', () => {
@@ -67,6 +67,12 @@ test('odd numbers in a record', () => {
   assert.equal(r.length, 1);
   assert.equal(r[0]!.sku, null);
   assert.equal(r[0]!.mpn, null);
+});
+
+test('negative sku is dropped', () => {
+  const r = run({ '@type': 'Product', name: 'A', sku: -1 });
+  assert.equal(r.length, 1);
+  assert.equal(r[0]!.sku, null);
 });
 
 test('variants with numeric sku', () => {
