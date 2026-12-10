@@ -20,8 +20,11 @@ const MD_OFFER = (name: string, price: string): string =>
 const LD = (name: string): string => `<script type="application/ld+json">{"@context":"https://schema.org","@type":"Product","name":"${name}"}</script>`;
 
 const offer = (price: string): OfferRecord => ({ price, priceCurrency: 'EUR', availability: null, seller: null, url: null });
-const rec = (offers: readonly OfferRecord[], gtin: string | null = null): ProductRecord => ({
-  name: 'Stub', description: null, sku: null, gtin, mpn: null, brand: null, category: [], images: [], offers,
+const rec = (
+  offers: readonly OfferRecord[], gtin: string | null = null,
+  keys: { sku?: string; brand?: string; mpn?: string } = {},
+): ProductRecord => ({
+  name: 'Stub', description: null, sku: keys.sku ?? null, gtin, mpn: keys.mpn ?? null, brand: keys.brand ?? null, category: [], images: [], offers,
   source: { url: 'https://shop.example.com/p/shirt', capturedAt: '2026-12-01T10:00:00.000Z', extractor: 'stub' },
 });
 const stub = (name: string, out: readonly ProductRecord[], calls?: string[]): Extractor => ({
@@ -90,8 +93,12 @@ test('borrow: GTIN guard blocks only two different GTINs', () => {
   const g2 = '00012345678905';
   const donor = (g: string | null) => stub('D', [rec([offer('4')], g)]);
   assert.equal(extractProducts(input, [stub('A', [rec([], g1)]), donor(g1)])[0]!.offers[0]!.borrowedFrom, 'D');
+
   assert.deepEqual(extractProducts(input, [stub('A', [rec([], g1)]), donor(g2)])[0]!.offers, []);
-  assert.equal(extractProducts(input, [stub('A', [rec([], null)]), donor(g2)])[0]!.offers.length, 1);
+  const whole = extractProducts(input, [stub('A', [rec([], null)]), donor(g2)])[0]!;
+  assert.equal(whole.offers.length, 1);
+  assert.equal(whole.source.extractor, 'stub');
+  assert.equal(Object.hasOwn(whole.offers[0]!, 'borrowedFrom'), false);
   assert.equal(extractProducts(input, [stub('A', [rec([], g1)]), donor(null)])[0]!.offers.length, 1);
 });
 
@@ -203,4 +210,107 @@ test('borrow: an empty borrowedFrom is rejected with the full reason', () => {
   const bad = rec([{ ...offer('1'), borrowedFrom: '' }]);
   assert.throws(() => validateProductRecord(bad), (e: unknown) =>
     e instanceof ValidationError && e.message.includes('offers[0].borrowedFrom: must be a non-empty string when present'));
+});
+
+const ld = (o: object): string => `<script type="application/ld+json">${JSON.stringify(o)}</script>`;
+const MDK = '<div itemscope itemtype="https://schema.org/Product"><span itemprop="name">Milk</span><meta itemprop="gtin13" content="4052527000199"><div itemprop="offers" itemscope itemtype="https://schema.org/Offer"><meta itemprop="price" content="15.90"><meta itemprop="priceCurrency" content="EUR"></div></div>';
+const COMPANY = ld({ '@type': 'Product', name: 'Acme GmbH', brand: 'Acme GmbH' });
+
+test('keyed donor: an unkeyed shop-rating record yields to the keyed microdata record', () => {
+  const p = page(COMPANY + MDK);
+  const out = extractProducts(p);
+  assert.deepEqual(out, microdataExtractor.extract(p));
+  assert.equal(out.length, 1);
+  assert.equal(out[0]!.source.extractor, 'microdata');
+  assert.equal(out[0]!.name, 'Milk');
+  assert.equal(out[0]!.gtin, '04052527000199');
+  assert.equal(out[0]!.offers[0]!.price, '15.90');
+  assert.equal(Object.hasOwn(out[0]!.offers[0]!, 'borrowedFrom'), false);
+});
+
+test('keyed donor: a keyed first record still borrows', () => {
+  const out = extractProducts(page(ld({ '@type': 'Product', name: 'Milk', sku: 'M1' }) + MDK));
+  assert.equal(out[0]!.source.extractor, 'jsonld');
+  assert.equal(out[0]!.sku, 'M1');
+  assert.equal(out[0]!.gtin, null);
+  assert.equal(out[0]!.offers[0]!.price, '15.90');
+  assert.equal(out[0]!.offers[0]!.borrowedFrom, 'microdata');
+});
+
+test('keyed donor: the first qualifying donor decides', () => {
+  const out = extractProducts(input, [
+    stub('A', [rec([])]), stub('B', [rec([offer('2')])]), stub('C', [rec([offer('3')], null, { sku: 'C1' })]),
+  ]);
+  assert.equal(out[0]!.offers[0]!.price, '2');
+  assert.equal(out[0]!.offers[0]!.borrowedFrom, 'B');
+});
+
+test('keyed donor: sku, or brand plus mpn, makes the donor win whole', () => {
+  for (const keys of [{ sku: 'S1' }, { brand: 'Acme', mpn: 'AB-123' }]) {
+    const out = extractProducts(input, [stub('A', [rec([])]), stub('D', [rec([offer('4')], null, keys)])]);
+    assert.equal(out.length, 1);
+    assert.equal(out[0]!.source.extractor, 'stub');
+    assert.equal(out[0]!.sku, keys.sku ?? null);
+    assert.equal(out[0]!.offers[0]!.price, '4');
+    assert.equal(Object.hasOwn(out[0]!.offers[0]!, 'borrowedFrom'), false);
+  }
+});
+
+test('keyed donor: a junk mpn is not a key, so the offer is borrowed', () => {
+  const out = extractProducts(input, [stub('A', [rec([])]), stub('D', [rec([offer('5')], null, { brand: 'Acme', mpn: 'N/A' })])]);
+  assert.equal(out[0]!.offers[0]!.borrowedFrom, 'D');
+  assert.equal(out[0]!.name, 'Stub');
+});
+
+test('keyed donor: the returned donor record is validated', () => {
+  assert.throws(
+    () => extractProducts(input, [stub('A', [rec([])]), stub('D', [rec([offer('abc')], null, { sku: 'S1' })])]),
+    (e: unknown) => e instanceof ValidationError && e.message.includes('offers[0].price'),
+  );
+});
+
+test('keyed donor: a donor with two records is skipped', () => {
+  const two = [rec([offer('1')], null, { sku: 'S1' }), rec([offer('2')], null, { sku: 'S2' })];
+  const out = extractProducts(input, [stub('A', [rec([])]), stub('D', two)]);
+  assert.equal(out[0]!.source.extractor, 'stub');
+  assert.deepEqual(out[0]!.offers, []);
+});
+
+test('keyed donor: audit identifies the product by the donor GTIN', () => {
+  const checks = auditPage(page(COMPANY + MDK), undefined);
+  const key = checks.find((c) => c.id === 'identity.key')!;
+  assert.deepEqual([key.status, key.value], ['pass', 'gtin']);
+  const gtin = checks.find((c) => c.id === 'identity.gtin')!;
+  assert.deepEqual([gtin.status, gtin.value], ['pass', '04052527000199']);
+  assert.equal(checks.find((c) => c.id === 'offer.price')!.message, '1 offer with a price');
+});
+
+test('keyed donor: the graph node is keyed by the donor GTIN and the offer has no label', () => {
+  const g = captureToGraphs(page(COMPANY + MDK))[0]!;
+  assert.equal(g.nodes.find((n) => n.type === 'Product')!.id, 'product:gtin:04052527000199');
+  assert.equal(Object.keys(g.nodes.find((n) => n.type === 'Offer')!.props).includes('borrowedFrom'), false);
+});
+
+test('keyed donor: description, images and category are the donor\'s, not the decoy\'s or a mix', () => {
+  const decoy = ld({
+    '@type': 'Product', name: 'Acme GmbH', description: 'Decoy text', image: 'https://shop.example.org/decoy.jpg', category: 'Decoy > Cat',
+  });
+  const donor = MDK.replace('<span itemprop="name">Milk</span>',
+    '<span itemprop="name">Milk</span><meta itemprop="description" content="Real milk"><meta itemprop="image" content="https://shop.example.org/milk.jpg"><meta itemprop="category" content="Food > Dairy">');
+  const p = page(decoy + donor);
+  const expected = microdataExtractor.extract(p)[0]!;
+  assert.equal(expected.description, 'Real milk');
+  assert.deepEqual(expected.images, ['https://shop.example.org/milk.jpg']);
+  assert.ok(expected.category.length > 0);
+  const out = extractProducts(p);
+  assert.deepEqual(out, [expected]);
+  assert.ok(!out[0]!.images.some((i) => i.includes('decoy')));
+  assert.ok(!out[0]!.category.some((c) => c.includes('Decoy')));
+});
+
+test('keyed donor: a whole donor record keeps all 150 offers', () => {
+  const many = Array.from({ length: 150 }, (_, i) => offer(String(i + 1)));
+  const out = extractProducts(input, [stub('A', [rec([])]), stub('D', [rec(many, null, { sku: 'S1' })])]);
+  assert.equal(out[0]!.offers.length, 150);
+  assert.deepEqual(out[0]!.offers.map((o) => o.price), many.map((o) => o.price));
 });
