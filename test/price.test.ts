@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isPrice, comparePrice } from '../src/price.ts';
+import { isPrice, comparePrice, pricesAgree } from '../src/price.ts';
 import { cpuMs } from './cpu-time.ts';
 
 test('isPrice accepts plain decimal strings', () => {
@@ -54,4 +54,22 @@ test('comparePrice throws TypeError for anything that is not a price', () => {
     assert.throws(() => comparePrice(bad as string, '1'), TypeError, String(bad));
     assert.throws(() => comparePrice('1', bad as string), TypeError, String(bad));
   }
+});
+
+test('pricesAgree rounds half-up to 2 decimals before comparing', () => {
+  const same: [string, string][] = [['38.71', '38.707901'], ['38.707901', '38.71'], ['38.7079', '38.707901'], ['38.7149', '38.71'], ['38.715', '38.72'], ['59', '59.00'], ['038.706', '38.71'],
+    ['0.999', '1'], ['9.995', '10.00'], ['99.999', '100'], ['0.004', '0'], ['0.005', '0.01'], ['999999999999999999999999.995', '1000000000000000000000000']];
+  for (const [a, b] of same) assert.equal(pricesAgree(a, b), true, `${a} ${b}`);
+  const differ: [string, string][] = [['38.71', '38.704'], ['38.70', '38.705'], ['38.7', '38.71'], ['38', '38.4'], ['1.2345', '1.2399']];
+  for (const [a, b] of differ) assert.equal(pricesAgree(a, b), false, `${a} ${b}`);
+});
+
+test('pricesAgree is fast on a 200 000-digit fraction', () => {
+  const ms = cpuMs(() => assert.equal(pricesAgree('1.' + '9'.repeat(200_000), '2'), true));
+  assert.ok(ms < 1000, `too slow: ${ms.toFixed(0)} ms of CPU`);
+});
+
+test('pricesAgree throws TypeError for anything that is not a price', () => {
+  assert.throws(() => pricesAgree('abc', '1'), TypeError);
+  assert.throws(() => pricesAgree(1 as unknown as string, '1'), TypeError);
 });

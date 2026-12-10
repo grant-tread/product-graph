@@ -6,7 +6,7 @@ import { defaultExtractors, extractProducts } from '../extract/index.ts';
 import { jsonLdBlockCounts } from '../extract/jsonld.ts';
 import { availabilityOf, currencyOf, gtinFrom } from '../extract/normalize.ts';
 import { productId } from '../graph/ids.ts';
-import { comparePrice } from '../price.ts';
+import { comparePrice, pricesAgree } from '../price.ts';
 import type { JsonValue } from '../types.ts';
 
 /** True for a 14-digit padded GTIN with a correct GS1 mod-10 check digit that is not all zeros. */
@@ -40,7 +40,7 @@ function sourcesAgree(input: CaptureInput): CheckResult {
   for (const { r } of sources.slice(1)) {
     const a = base.offers[0];
     const b = r.offers[0];
-    both(a?.price, b?.price, (x, y) => basePrices.some((p) => comparePrice(p, y) === 0), 'price'); // variant pages: any base record's price counts
+    both(a?.price, b?.price, (x, y) => basePrices.some((p) => pricesAgree(p, y)), 'price'); // variant pages: any base record's price counts
     both(a?.priceCurrency, b?.priceCurrency, (x, y) => x === y, 'priceCurrency');
     both(base.gtin, r.gtin, (x, y) => x === y, 'gtin');
     both(a?.availability, b?.availability, (x, y) => x === y, 'availability');
