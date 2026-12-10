@@ -245,8 +245,8 @@ Page checks run on every page. Only `own` pages are scored; competitor pages are
 | `truth.match` | 4 | compares the page with `expected`: fail if gtin, price, currency or availability differ, warn if name, brand, mpn or sku differ; skip without expected values |
 | `variants.count` | 2 | pass if the number of products equals `expected.variants`, else fail; skip without it |
 | `tokens.ratio` | 1 | visible-text tokens divided by product-file tokens: pass up to 10, warn up to 40, else fail |
-| `jsonld.valid` | 1 | JSON-LD blocks (not those inside HTML comments or other script bodies) that fail `JSON.parse`: skip with none, pass when all parse, fail otherwise |
 | `tokens.answerAt` | 1 | tokens of visible text before the price of the same offer as `text.price`: pass up to 2,000, warn up to 8,000, else fail |
+| `jsonld.valid` | 1 | JSON-LD blocks (not those inside HTML comments or other script bodies) that fail `JSON.parse`: skip with none, pass when all parse, fail otherwise |
 | `site.identity` | 3 | across all pages: fail if one valid gtin is claimed with two brand+mpn keys (own page involved); warn if one brand+mpn has two gtins (often variants) or an own page has no key; else pass |
 | `site.pricePosition` | 0 | info only: for each own page, the lowest and highest competitor price for the same gtin and currency; skip if none |
 
