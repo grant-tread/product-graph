@@ -10,6 +10,8 @@ const P = 'itemscope itemtype="https://schema.org/Product"';
 const OFFER = 'itemprop="offers" itemscope itemtype="https://schema.org/Offer"';
 const nameless = `<div ${P}><div ${OFFER}><meta itemprop="price" content="44"><meta itemprop="priceCurrency" content="CHF"><link itemprop="availability" href="https://schema.org/InStock"></div></div>`;
 const withOffer = (o: string) => `<div ${P}><span itemprop="name">W</span>${o}</div>`;
+const named = (n: number, o: string) => `<div ${P}><span itemprop="name">N${n}</span>${o}</div>`;
+const bad = `<div ${OFFER}><meta itemprop="price" content=""><meta itemprop="priceCurrency" content="EUR"></div>`;
 const good = `<div ${OFFER}><meta itemprop="price" content="5.00"><meta itemprop="priceCurrency" content="EUR"></div>`;
 
 // [html, drops [products, offers], extractor [records, offers]]
@@ -19,6 +21,9 @@ const cases: ReadonlyArray<readonly [string, string, readonly [number, number], 
   ['AggregateOffer with only currency', withOffer(`<div itemprop="offers" itemscope itemtype="https://schema.org/AggregateOffer"><meta itemprop="priceCurrency" content="EUR"></div>`), [0, 1], [1, 0]],
   ['good Offer', withOffer(good), [0, 0], [1, 1]],
   ['two nameless Products', nameless + nameless, [2, 0], [0, 0]],
+  ['AggregateOffer with one priced and one priceless inner Offer', withOffer(`<div itemprop="offers" itemscope itemtype="https://schema.org/AggregateOffer"><div ${OFFER}><meta itemprop="price" content="5.00"><meta itemprop="priceCurrency" content="EUR"></div><div ${OFFER}><meta itemprop="priceCurrency" content="EUR"></div></div>`), [0, 1], [1, 1]],
+  ['50 good Products then one nameless', Array.from({ length: 50 }, (_, i) => named(i, good)).join('') + nameless, [0, 0], [50, 50]],
+  ['60 named Products each with one priceless Offer', Array.from({ length: 60 }, (_, i) => named(i, bad)).join(''), [0, 50], [50, 0]],
   ['nameless Product in template', `<template>${nameless}</template>`, [0, 0], [0, 0]],
 ];
 
