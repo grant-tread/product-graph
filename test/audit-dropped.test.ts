@@ -72,3 +72,8 @@ test('9 the note never carries page text', () => {
   const b = ld({ '@type': 'Product', sku: 'SECRET', description: 'SECRET' }) + `<div itemscope itemtype="https://schema.org/Product" itemprop="SECRET" data-x="SECRET"></div>`;
   for (const r of auditPage(pg(b), undefined)) assert.ok(!r.message.includes('SECRET'), r.message);
 });
+
+test('10 jsonld drops come before microdata drops', () => {
+  const b = ld({ '@type': 'Product', sku: 'S' }) + microProduct(null, '9.00');
+  assert.equal(get(b, 'extract.found').message, '0 products found; dropped: 1 jsonld Product without a name, 1 microdata Product without a name');
+});
