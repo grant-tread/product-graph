@@ -7,8 +7,8 @@ import type { Obj } from './normalize.ts';
 
 // shortcut: JSON-LD strings are not entity-decoded (JSON-LD is not HTML text); decode if a real page needs it.
 
-const SCRIPT_OPEN_RE = /<script(?=[\s>/])/gi;
-const SCRIPT_CLOSE_RE = /<\/script/gi;
+const SCRIPT_OPEN_RE = /<!--|<script(?=[\t\n\f\r />])/gi; // a comment opener or a script opener, whichever comes first
+const SCRIPT_CLOSE_RE = /<\/script(?=[\t\n\f\r />])/gi;
 const LD_TYPE_RE = /\stype\s*=\s*(?:"application\/ld\+json"|'application\/ld\+json'|application\/ld\+json(?![^\s>/]))/i;
 const MAX_TAG_LENGTH = 1000;
 const MAX_DEPTH = 64;
@@ -267,25 +267,32 @@ function parseJson(text: string): unknown {
   }
 }
 
-// Linear scan: each regex only moves forward, and the next '>' is cached so a run of unterminated openers costs O(n) total.
+// Linear scan: every index only moves forward (each opener starts after the previous close), so each indexOf('>') and regex run is O(n) in total.
+// Comments and non-LD script bodies are skipped whole; only a live ld+json opener yields a body.
+// shortcut: `--!>` does not end a comment, so a block after it is hidden; upgrade if a real page needs it.
+// shortcut: `<script` or `<!--` inside an attribute value, <style>, <textarea>, <title>, <xmp>, <iframe>, <noembed>, <noframes>, <noscript>, <plaintext>, `<!x …>`, `<?x …>`, `</ …>`, a doctype or CDATA, or double-escaped script content (`<script><!--<script>…`) is read as markup; upgrade with a real tokenizer.
+// shortcut: a `>` inside a quoted attribute of the opener ends the tag; upgrade with attribute-aware tag scanning.
 function ldScriptBodies(html: string): readonly string[] {
   const bodies: string[] = [];
   let pos = 0;
-  let gt = -2; // cached index of next '>' (-1: none left)
   for (;;) {
     SCRIPT_OPEN_RE.lastIndex = pos;
     const open = SCRIPT_OPEN_RE.exec(html);
     if (open === null) break;
     const start = open.index;
-    if (gt !== -1 && gt < start) gt = html.indexOf('>', start);
+    if (open[0] === '<!--') {
+      const end = html.indexOf('-->', start + 2); // '<!-->' and '<!--->' are complete empty comments
+      if (end === -1) break;
+      pos = end + 3;
+      continue;
+    }
+    const gt = html.indexOf('>', start);
     if (gt === -1) break;
-    pos = start + 7;
-    if (gt - start > MAX_TAG_LENGTH || !LD_TYPE_RE.test(html.slice(start + 7, gt))) continue;
     SCRIPT_CLOSE_RE.lastIndex = gt + 1;
     const close = SCRIPT_CLOSE_RE.exec(html);
     if (close === null) break;
-    bodies.push(html.slice(gt + 1, close.index));
     pos = close.index;
+    if (gt - start <= MAX_TAG_LENGTH && LD_TYPE_RE.test(html.slice(start + 7, gt))) bodies.push(html.slice(gt + 1, close.index));
   }
   return bodies;
 }
