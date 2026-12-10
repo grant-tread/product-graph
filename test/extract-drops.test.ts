@@ -59,3 +59,22 @@ test('drops: repeated calls share no state', () => {
   const p = pg(ld({ '@type': 'Product', sku: 'S' }));
   assert.deepEqual(jsonLdDrops(p), jsonLdDrops(p));
 });
+
+test('drops: an offer skipped by the reference budget is not counted', () => {
+  const ids = Array.from({ length: 101 }, (_, i) => `#o${i}`);
+  const offers = ids.map((id, i) => (i < 100 ? { '@type': 'Offer', '@id': id, price: '5', priceCurrency: 'EUR' } : { '@type': 'Offer', '@id': id, priceCurrency: 'EUR' }));
+  const input = pg(ld({ '@graph': [{ '@type': 'Product', name: 'B', offers: ids.map((id) => ({ '@id': id })) }, ...offers] }));
+  assert.deepEqual(jsonLdDrops(input), { products: 0, offers: 0 });
+  const rs = jsonLdExtractor.extract(input);
+  assert.equal(rs.length, 1);
+  assert.equal(rs[0]!.offers.length, 100);
+});
+
+// R6 does not decide `offers: []`; the extractor treats an array as inner offers (none), so nothing is counted. Pinned as-is.
+test('drops: an AggregateOffer with offers [] and no price counts nothing', () => {
+  const input = pg(off({ '@type': 'AggregateOffer', priceCurrency: 'EUR', offers: [] }));
+  assert.deepEqual(jsonLdDrops(input), { products: 0, offers: 0 });
+  const rs = jsonLdExtractor.extract(input);
+  assert.equal(rs.length, 1);
+  assert.equal(rs[0]!.offers.length, 0);
+});
